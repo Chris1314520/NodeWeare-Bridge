@@ -1,0 +1,22 @@
+name = "nodeweare-bridge-relay"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+
+[durable_objects]
+bindings = [
+  { name = "BRIDGE_ROOM", class_name = "BridgeRoom" },
+  { name = "REDEEM_REGISTRY", class_name = "RedeemRegistry" }
+]
+
+# SQLite-backed Durable Objects work on BOTH Cloudflare Workers Free Tier and $5/mo Paid Tier.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BridgeRoom", "RedeemRegistry"]
+
+[vars]
+FREE_MONTHLY_MESSAGES = "1000"
+ALLOWED_ORIGINS = "*"
+
+# Set production secrets via:
+#   npx wrangler secret put NWB_REDEEM_SECRET
+#   npx wrangler secret put PADDLE_WEBHOOK_SECRET
