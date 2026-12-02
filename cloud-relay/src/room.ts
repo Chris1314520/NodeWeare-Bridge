@@ -14,7 +14,6 @@ import {
   applyPlanToQuota,
   consumeRelayCredit,
   normalizeQuota,
-  verifyCloudRedeemCode,
 } from './quota';
 
 export interface Env {
@@ -62,6 +61,11 @@ export class RedeemRegistry extends DurableObject<Env> {
       .exec('SELECT room_id FROM global_claims WHERE claim_key = ?', body.claimKey)
       .toArray();
     if (existing.length > 0) {
+      const ownerRoom = String((existing[0] as Record<string, unknown>).room_id);
+      // Crash-safe idempotency: allow same room to retry an interrupted grant; block cross-room reuse.
+      if (ownerRoom === body.roomId) {
+        return Response.json({ ok: true, retrySameRoom: true });
+      }
       return Response.json({ ok: false, error: 'Code or transaction has already been redeemed.' }, { status: 409 });
     }
     this.sql.exec(
@@ -87,6 +91,11 @@ export class BridgeRoom extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     this.ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(`
+        CREATE TABLE IF NOT EXISTS room_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          room_id TEXT NOT NULL,
+          auth_token TEXT
+        );
         CREATE TABLE IF NOT EXISTS quota (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           month_key TEXT NOT NULL,
@@ -150,6 +159,14 @@ export class BridgeRoom extends DurableObject<Env> {
 
     // 1) WebSocket Upgrade
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const headerRoomId = request.headers.get('X-Room-Id') || '';
+      if (headerRoomId) {
+        this.sql.exec(
+          `INSERT INTO room_meta (id, room_id, auth_token) VALUES (1, ?, NULL)
+           ON CONFLICT(id) DO UPDATE SET room_id = excluded.room_id`,
+          headerRoomId,
+        );
+      }
       const activeSockets = this.ctx.getWebSockets();
       if (activeSockets.length >= MAX_SOCKETS_PER_ROOM) {
         return new Response('Room connection limit reached.', { status: 429 });
@@ -184,53 +201,18 @@ export class BridgeRoom extends DurableObject<Env> {
       });
     }
 
-    // 3) Redeem Code (面包多 / 爱发电 auto-delivery codes)
-    if (url.pathname.endsWith('/redeem') && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { code?: string };
-      const check = await verifyCloudRedeemCode(body.code || '', this.env.NWB_REDEEM_SECRET || '');
-      if (!check.valid) {
-        return Response.json({ ok: false, error: check.reason }, { status: 400 });
-      }
-      const existing = this.sql
-        .exec('SELECT code FROM redeemed_codes WHERE code = ?', check.code)
-        .toArray();
-      if (existing.length > 0) {
-        return Response.json({ ok: false, error: 'Code already redeemed.' }, { status: 409 });
-      }
-
-      const next = applyPlanToQuota(this.readQuota(), check.plan);
-      this.sql.exec(
-        'INSERT INTO redeemed_codes (code, sku, redeemed_at) VALUES (?, ?, ?)',
-        check.code,
-        check.plan.sku,
-        Date.now(),
-      );
-      this.writeQuota(next);
-
-      return Response.json({
-        ok: true,
-        plan: check.plan,
-        quota: {
-          freeMonthlyLimit: this.freeLimit(),
-          freeUsed: next.freeUsed,
-          packCredits: next.packCredits,
-          proUntil: next.proUntil,
-          proActive: next.proUntil > Date.now(),
-        },
-      });
-    }
-
-    // 4) Internal credit grant invoked by verified Paddle webhook
+    // 3) Internal credit grant invoked by verified RedeemRegistry / Paddle webhook
     if (url.pathname.endsWith('/grant') && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { sku?: string; txId?: string };
       const plan = body.sku ? CLOUD_PLANS[body.sku] : null;
       if (!plan || !body.txId) {
         return Response.json({ ok: false, error: 'Missing sku or txId' }, { status: 400 });
       }
-      const idempKey = `PADDLE:${body.txId}`;
+      const idempKey = `GRANT:${body.txId}`;
       const existing = this.sql.exec('SELECT code FROM redeemed_codes WHERE code = ?', idempKey).toArray();
       if (existing.length > 0) {
-        return Response.json({ ok: true, deduplicated: true });
+        const cur = this.readQuota();
+        return Response.json({ ok: true, deduplicated: true, quota: cur });
       }
       const next = applyPlanToQuota(this.readQuota(), plan);
       this.sql.exec(
@@ -265,9 +247,33 @@ export class BridgeRoom extends DurableObject<Env> {
       ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
       return;
     }
-    if (frame.type !== 'cipher' || frame.v !== 1 || typeof frame.ct !== 'string' || typeof frame.iv !== 'string') {
-      ws.send(JSON.stringify({ type: 'error', error: 'Only encrypted v1 cipher envelopes are accepted.' }));
+    if (
+      frame.type !== 'cipher' ||
+      frame.v !== 1 ||
+      typeof frame.roomId !== 'string' ||
+      typeof frame.auth !== 'string' ||
+      !/^[0-9A-F]{32}$/.test(frame.auth) ||
+      typeof frame.ct !== 'string' ||
+      typeof frame.iv !== 'string'
+    ) {
+      ws.send(JSON.stringify({ type: 'error', error: 'Invalid v1 cipher envelope or missing room auth token.' }));
       return;
+    }
+
+    // Verify roomId + zero-knowledge HMAC auth token BEFORE charging quota or touching history.
+    const metaRows = this.sql.exec('SELECT room_id, auth_token FROM room_meta WHERE id = 1').toArray();
+    if (metaRows.length > 0) {
+      const meta = metaRows[0] as Record<string, unknown>;
+      if (meta.room_id && frame.roomId !== String(meta.room_id)) {
+        ws.send(JSON.stringify({ type: 'error', error: 'Envelope roomId mismatch.' }));
+        return;
+      }
+      if (!meta.auth_token) {
+        this.sql.exec('UPDATE room_meta SET auth_token = ? WHERE id = 1', frame.auth);
+      } else if (String(meta.auth_token) !== frame.auth) {
+        ws.send(JSON.stringify({ type: 'error', error: 'Room auth token rejected.' }));
+        return;
+      }
     }
 
     // Metered zero-knowledge relay check

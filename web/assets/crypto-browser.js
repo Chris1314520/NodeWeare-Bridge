@@ -38,6 +38,23 @@ export async function keyFingerprint(keyB64) {
   return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
 }
 
+export async function deriveRoomAuthToken(keyB64) {
+  const raw = fromBase64Url(keyB64);
+  if (raw.byteLength !== 32) throw new Error('E2EE key must be 32 bytes.');
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    raw,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, encoder.encode('nw:room-auth:v1')));
+  return Array.from(sig.slice(0, 16))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+}
+
 async function importAesKey(keyB64) {
   const raw = fromBase64Url(keyB64);
   if (raw.byteLength !== 32) throw new Error('E2EE key must be 32 bytes.');
@@ -60,6 +77,7 @@ export async function encryptEnvelope({ roomId, senderId, senderRole, payload, k
     v: 1,
     type: 'cipher',
     roomId,
+    auth: await deriveRoomAuthToken(keyB64),
     msgId: id,
     senderId,
     senderRole,

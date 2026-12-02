@@ -112,10 +112,13 @@ const state = {
   seenMsgIds: new Set(),
   items: new Map(),
   peers: new Map(),
+  draftNotes: new Map(),
+  openDiffs: new Set(),
   quota: null,
   showPairPanel: false,
   reconnectAttempt: 0,
   reconnectTimer: null,
+  pingTimer: null,
 };
 
 function t(key) {
@@ -249,6 +252,13 @@ async function connectRelay() {
   ws.onopen = async () => {
     state.conn = 'live';
     state.reconnectAttempt = 0;
+    if (state.pingTimer) clearInterval(state.pingTimer);
+    state.pingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      }
+    }, 25_000);
+
     await sendEncrypted({
       kind: 'presence',
       peer: {
@@ -278,13 +288,17 @@ async function connectRelay() {
 
     try {
       const payload = await decryptEnvelope(parsed, state.pair.keyB64);
-      handleDecrypted(payload);
+      handleDecrypted(payload, parsed);
     } catch {
       // wrong key or tampered envelope — drop silently
     }
   };
 
   ws.onclose = () => {
+    if (state.pingTimer) {
+      clearInterval(state.pingTimer);
+      state.pingTimer = null;
+    }
     if (state.ws !== ws) return;
     state.conn = state.pair ? 'connecting' : 'offline';
     render();
@@ -295,20 +309,24 @@ async function connectRelay() {
   };
 }
 
-function handleDecrypted(payload) {
+function handleDecrypted(payload, envelope = {}) {
   switch (payload.kind) {
     case 'presence':
-      if (payload.peer?.agentId && payload.peer.role !== 'mobile') {
+      if (payload.peer?.agentId && payload.peer.role !== 'mobile' && payload.peer.tool !== 'daemon') {
         state.peers.set(payload.peer.agentId, { ...payload.peer, lastSeen: Date.now() });
       }
       break;
     case 'away.mode':
-      state.awayMode = Boolean(payload.enabled);
+      if (envelope.senderRole === 'mobile') {
+        state.awayMode = Boolean(payload.enabled);
+      }
       break;
     case 'sync.snapshot':
       if (Array.isArray(payload.peers)) {
         for (const p of payload.peers) {
-          if (p.role !== 'mobile') state.peers.set(p.agentId, { ...p, lastSeen: Date.now() });
+          if (p.role !== 'mobile' && p.tool !== 'daemon') {
+            state.peers.set(p.agentId, { ...p, lastSeen: Date.now() });
+          }
         }
       }
       if (Array.isArray(payload.items)) {
@@ -317,7 +335,7 @@ function handleDecrypted(payload) {
       if (typeof payload.awayMode === 'boolean') state.awayMode = payload.awayMode;
       break;
     case 'approval.request':
-      if (payload.item?.id) {
+      if (payload.item?.id && (!envelope.senderId || payload.item.senderId === envelope.senderId)) {
         const isNew = !state.items.has(payload.item.id);
         state.items.set(payload.item.id, payload.item);
         if (isNew && payload.item.state === 'pending') {
@@ -326,7 +344,7 @@ function handleDecrypted(payload) {
       }
       break;
     case 'approval.decision':
-      if (payload.taskId && state.items.has(payload.taskId)) {
+      if (envelope.senderRole === 'mobile' && payload.taskId && state.items.has(payload.taskId)) {
         const cur = state.items.get(payload.taskId);
         state.items.set(payload.taskId, {
           ...cur,
@@ -342,13 +360,15 @@ function handleDecrypted(payload) {
     case 'task.update':
       if (payload.taskId && state.items.has(payload.taskId)) {
         const cur = state.items.get(payload.taskId);
-        state.items.set(payload.taskId, {
-          ...cur,
-          state: payload.state,
-          result: payload.result ?? cur.result,
-          decisionNote: payload.decisionNote ?? cur.decisionNote,
-          updatedAt: Date.now(),
-        });
+        if (!envelope.senderId || cur.targetPeer === envelope.senderId) {
+          state.items.set(payload.taskId, {
+            ...cur,
+            state: payload.state,
+            result: payload.result ?? cur.result,
+            decisionNote: payload.decisionNote ?? cur.decisionNote,
+            updatedAt: Date.now(),
+          });
+        }
       }
       break;
     case 'task.cancel':
@@ -463,8 +483,8 @@ function renderApprovalsTab() {
           ${p.summary ? `<p class="risk-summary">${escapeHtml(p.summary)}</p>` : ''}
           ${reasons ? `<div class="reason-chips">${reasons}</div>` : ''}
           ${p.command ? `<div class="codebox">$ ${escapeHtml(p.command)}</div>` : ''}
-          ${p.diff ? `<details><summary style="font-size:12.5px;color:var(--text-muted);cursor:pointer">Diff Preview</summary><div class="codebox" style="margin-top:8px">${formatDiffHtml(p.diff)}</div></details>` : ''}
-          <input class="input" data-note-for="${item.id}" placeholder="${escapeHtml(t('notePlaceholder'))}" />
+          ${p.diff ? `<details data-diff-for="${item.id}" ${state.openDiffs.has(item.id) ? 'open' : ''}><summary style="font-size:12.5px;color:var(--text-muted);cursor:pointer">Diff Preview</summary><div class="codebox" style="margin-top:8px">${formatDiffHtml(p.diff)}</div></details>` : ''}
+          <input class="input" data-note-for="${item.id}" value="${escapeHtml(state.draftNotes.get(item.id) || '')}" placeholder="${escapeHtml(t('notePlaceholder'))}" />
           <div class="quick-chips">${quickBtns}</div>
           <div class="action-row">
             <button class="btn btn-reject" data-decide="reject" data-id="${item.id}">✕ ${escapeHtml(t('btnReject'))}</button>
@@ -589,6 +609,19 @@ function renderPairPanel() {
 }
 
 function render() {
+  // Snapshot live form drafts & focused input before updating DOM so incoming WS events never clobber typing.
+  const activeEl = document.activeElement;
+  const activeNoteId = activeEl?.dataset?.noteFor || null;
+  const selStart = activeNoteId ? activeEl.selectionStart : null;
+  const selEnd = activeNoteId ? activeEl.selectionEnd : null;
+  document.querySelectorAll('[data-note-for]').forEach((inp) => {
+    state.draftNotes.set(inp.dataset.noteFor, inp.value);
+  });
+  document.querySelectorAll('details[data-diff-for]').forEach((det) => {
+    if (det.open) state.openDiffs.add(det.dataset.diffFor);
+    else state.openDiffs.delete(det.dataset.diffFor);
+  });
+
   const dot = document.getElementById('conn-dot');
   const label = document.getElementById('conn-label');
   const fpEl = document.getElementById('fp-badge');
@@ -623,15 +656,35 @@ function render() {
 
   main.innerHTML = content;
   bindDynamicEvents();
+  if (activeNoteId) {
+    const restored = document.querySelector(`[data-note-for="${activeNoteId}"]`);
+    if (restored) {
+      restored.focus();
+      if (selStart !== null && selEnd !== null) {
+        try {
+          restored.setSelectionRange(selStart, selEnd);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
 }
 
 function bindDynamicEvents() {
   document.getElementById('btn-sim-card')?.addEventListener('click', injectSimulatedCard);
 
+  document.querySelectorAll('[data-note-for]').forEach((inp) => {
+    inp.addEventListener('input', () => state.draftNotes.set(inp.dataset.noteFor, inp.value));
+  });
+
   document.querySelectorAll('[data-quick-note]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const input = document.querySelector(`[data-note-for="${btn.dataset.target}"]`);
-      if (input) input.value = btn.dataset.quickNote;
+      if (input) {
+        input.value = btn.dataset.quickNote;
+        state.draftNotes.set(btn.dataset.target, btn.dataset.quickNote);
+      }
     });
   });
 
@@ -750,3 +803,17 @@ if ('serviceWorker' in navigator && isSecureCryptoAvailable()) {
 hydratePairingFromHashOrStorage();
 render();
 if (state.pair) connectRelay();
+
+// Instant wake recovery when unlocking phone screen or switching Wi-Fi <-> 4G/5G.
+function ensureConnectedOnWake() {
+  if (!state.pair) return;
+  if (!state.ws || state.ws.readyState === WebSocket.CLOSED || state.ws.readyState === WebSocket.CLOSING) {
+    if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+    state.reconnectAttempt = 0;
+    connectRelay();
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') ensureConnectedOnWake();
+});
+window.addEventListener('online', ensureConnectedOnWake);

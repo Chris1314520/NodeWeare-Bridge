@@ -51,3 +51,10 @@ export function saveProfile(profile) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(getProfilePath(), JSON.stringify(profile, null, 2), { mode: 0o600 });
 }
+
+export function updateProfileFields(patch) {
+  const current = loadOrCreateProfile();
+  const next = { ...current, ...patch };
+  saveProfile(next);
+  return next;
+}

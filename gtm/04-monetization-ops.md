@@ -42,7 +42,10 @@ node ./bin/nw-bridge.mjs codes --sku PRO30D --count 30 --secret "<你的生产�
 
 ---
 
-## 二、Cloudflare 生产部署 5 步清单（起步 ¥0，规模化仅 \$5/月）
+## 二、Cloudflare 生产部署与国内直连必做配置（起步 ¥7 域名，规模化 \$5/月）
+
+> [!IMPORTANT]
+> **国内 4G/5G 直连必做（防退费头号关键点）**：中国大陆移动网络普遍污染阻断 Cloudflare 默认的 `*.workers.dev` 域名。**正式向国内抖音/小红书用户收款前，必须花 ¥7~¥50/年注册一个干净自定义域名接入 Cloudflare DNS**，将中继绑定到 `relay.你的域名`、将 PWA 绑定到 `app.你的域名`，即可大幅恢复国内蜂窝网直连可用性！
 
 ```bash
 # 1. 部署全球零知识 E2EE 中继 Worker + Durable Objects
@@ -51,13 +54,18 @@ npm install
 npx wrangler login
 npx wrangler secret put NWB_REDEEM_SECRET   # 粘贴你的生产签名密钥
 npx wrangler deploy
-# 得到公网地址：https://nodeweare-bridge-relay.<subdomain>.workers.dev
+# 在 Cloudflare 后台 -> Workers -> Triggers -> Custom Domains 绑定 relay.<你的域名>
 
 # 2. 部署官网 Landing Page + 手机 PWA 到 Cloudflare Pages（永久免费、不限流量）
 cd ..
 npx wrangler pages deploy ./web --project-name nodeweare-bridge
-# 得到全球 HTTPS 地址：https://nodeweare-bridge.pages.dev
+# 在 Cloudflare Pages -> Custom domains 绑定 app.<你的域名>
 ```
+
+### 附：开启手机锁屏响铃唤醒（Bark / ntfy.sh / 飞书机器人，零明文泄露）
+由于手机锁屏切后台 30 秒后系统会冻结网页，已内置零知识脱敏唤醒推送（只推 `"NodeWeare · CRITICAL Approval Needed"`，**绝不含任何代码或命令**）：
+- **iOS 推荐免费装 App Store 的 `Bark`**：复制 Bark 推送链接，启动时加 `--notify-url https://api.day.app/<你的BarkKey>`（或设环境变量 `NWB_NOTIFY_URL`），锁屏也能秒响时间敏感通知！
+- **安卓 / 团队推荐**：同样支持 `https://ntfy.sh/<你的频道>` 或飞书群自定义机器人 Webhook 地址。
 
 > **国内低延迟升级时机**：不要提前买服务器！等国内实收满 **20 单（回款 ≥ ¥200）** 后，再花 **¥38~¥60/年** 买一台国内轻量云（阿里云/腾讯云 2C2G）+ 走 ICP 备案，部署同一份 `src/local-relay.mjs` 作为国内直连中继节点。
 

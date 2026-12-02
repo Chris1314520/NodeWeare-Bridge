@@ -73,6 +73,9 @@ export function validateWireEnvelope(raw) {
   if (parsed.type === 'cipher') {
     if (parsed.v !== 1) throw new ProtocolError('Unsupported envelope version.', 400);
     assertBoundedString(parsed.roomId, 'roomId', 80);
+    if (typeof parsed.auth !== 'string' || !/^[0-9A-F]{32}$/.test(parsed.auth)) {
+      throw new ProtocolError('Missing or invalid room auth token.', 403);
+    }
     assertBoundedString(parsed.msgId, 'msgId', 80);
     assertBoundedString(parsed.senderId, 'senderId', 80);
     if (!VALID_ROLES.has(parsed.senderRole)) {

@@ -43,6 +43,8 @@ export function createLocalRelayServer({
   const rooms = new Map();
   /** @type {Map<string, Array<string>>} */
   const roomCipherHistory = new Map();
+  /** @type {Map<string, string>} */
+  const roomAuthTokens = new Map();
   /** @type {Set<string>} */
   const redeemedCodes = new Set();
   /** @type {Map<string, {freeUsed: number, packCredits: number, proUntil: number}>} */
@@ -227,6 +229,12 @@ export function createLocalRelayServer({
         if (frame.roomId !== roomId) {
           throw new ProtocolError('Envelope roomId mismatch.', 403);
         }
+        const pinnedAuth = roomAuthTokens.get(roomId);
+        if (!pinnedAuth) {
+          roomAuthTokens.set(roomId, frame.auth);
+        } else if (pinnedAuth !== frame.auth) {
+          throw new ProtocolError('Room auth token mismatch.', 403);
+        }
 
         // Store opaque ciphertext in bounded ring buffer
         let buf = roomCipherHistory.get(roomId);
@@ -292,34 +300,36 @@ export function createLocalRelayServer({
   };
 }
 
-/**
- * Spawns `cloudflared tunnel --url http://127.0.0.1:<port>` so a single PC behind CGNAT
- * immediately gets a public HTTPS + WSS URL for mobile E2EE QR pairing over 4G/5G.
- */
-export function startCloudflaredTunnel(localPort, { timeoutMs = 20_000 } = {}) {
+const QUICK_TUNNEL_RE = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
+
+function spawnCloudflaredOnce(localPort, protocol, timeoutMs) {
   return new Promise((resolveTunnel, rejectTunnel) => {
-    const child = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${localPort}`], {
+    const args = ['tunnel', '--no-autoupdate', '--protocol', protocol, '--url', `http://127.0.0.1:${localPort}`];
+    const child = spawn('cloudflared', args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
 
     let settled = false;
+    let combined = '';
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
         child.kill();
-        rejectTunnel(new Error('Timed out waiting for cloudflared HTTPS URL.'));
+        rejectTunnel(new Error(`Timed out waiting for cloudflared (${protocol}).`));
       }
     }, timeoutMs);
 
     const onChunk = (buf) => {
-      const text = buf.toString('utf8');
-      const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      combined += buf.toString('utf8');
+      if (combined.length > 32_768) combined = combined.slice(-16_384);
+      const match = combined.match(QUICK_TUNNEL_RE);
       if (match && !settled) {
         settled = true;
         clearTimeout(timer);
         resolveTunnel({
           publicUrl: match[0],
+          protocol,
           stop: () => {
             try {
               child.kill();
@@ -345,8 +355,23 @@ export function startCloudflaredTunnel(localPort, { timeoutMs = 20_000 } = {}) {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        rejectTunnel(new Error(`cloudflared exited before producing URL (code=${code}).`));
+        const tail = combined.trim().split('\n').slice(-3).join(' | ');
+        rejectTunnel(new Error(`cloudflared (${protocol}) exited code=${code}: ${tail}`));
       }
     });
   });
+}
+
+/**
+ * Spawns `cloudflared tunnel` with buffered URL parsing and automatic HTTP/2 fallback
+ * when ISP/CGNAT blocks UDP QUIC (very common on residential networks).
+ */
+export async function startCloudflaredTunnel(localPort, { timeoutMs = 18_000 } = {}) {
+  try {
+    return await spawnCloudflaredOnce(localPort, 'http2', timeoutMs);
+  } catch (http2Err) {
+    return spawnCloudflaredOnce(localPort, 'quic', timeoutMs).catch(() => {
+      throw http2Err;
+    });
+  }
 }

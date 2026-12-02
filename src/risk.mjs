@@ -10,7 +10,8 @@ const RISK_RULES = [
     id: 'destructive-delete',
     label: 'Recursive / force file deletion',
     labelZh: '递归或强制删除文件',
-    pattern: /\b(rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\b|rmdir\s+\/s|del\s+\/[a-z]*[fqsa]|Remove-Item\b[^\n]*-Recurse|shred\b|mkfs\b|dd\s+if=)/i,
+    pattern:
+      /\b(rm\s+(-[a-zA-Z]*[rf][a-zA-Z]*|--recursive|--force)\b|(rmdir|rd)\s+\/[a-z]*s|del\s+\/[a-z]*[fqsa]|(Remove-Item|ri|erase)\b[^\n]*(-Recurse|-Force|-r\b|-fo\b)|shutil\.rmtree\s*\(|fs\.(rmSync|rm|rmdirSync)\s*\([^\n]*recursive|shred\b|mkfs\b|dd\s+if=)/i,
   },
   {
     level: 'CRITICAL',
@@ -24,7 +25,8 @@ const RISK_RULES = [
     id: 'git-force-push',
     label: 'Force push or hard git reset',
     labelZh: 'Git 强制推送或硬重置',
-    pattern: /\bgit\s+(push\s+[^\n]*(--force|-f\b|--force-with-lease)|reset\s+--hard|clean\s+-[a-z]*f)/i,
+    pattern:
+      /\bgit\s+(push\s+([^\n]*(--force|-f\b|--force-with-lease)|\S+\s+\+[A-Za-z0-9._/-]+)|reset\s+--hard|clean\s+(-[a-z]*f|--force))/i,
   },
   {
     level: 'CRITICAL',
@@ -38,7 +40,8 @@ const RISK_RULES = [
     id: 'credential-exfil',
     label: 'Access to secrets, SSH keys, or env files',
     labelZh: '读取密钥、SSH 私钥或 .env 敏感文件',
-    pattern: /(\.ssh\/id_|private[_-]?key\.pem|\.aws\/credentials|\.npmrc|\.env(\.local|\.production)?\b|ANTHROPIC_API_KEY|OPENAI_API_KEY)/i,
+    pattern:
+      /(\.ssh\/id_|private[_-]?key\.pem|\.aws\/credentials|\.npmrc|\.nodeweare-bridge[/\\]profile\.json|\.env(\.local|\.production)?\b|ANTHROPIC_API_KEY|OPENAI_API_KEY|NWB_REDEEM_SECRET)/i,
   },
   {
     level: 'HIGH',

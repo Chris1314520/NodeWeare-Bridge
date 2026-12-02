@@ -47,7 +47,9 @@ export default {
     if (wsMatch) {
       const roomId = wsMatch[1];
       const stub = env.BRIDGE_ROOM.get(env.BRIDGE_ROOM.idFromName(roomId));
-      return stub.fetch(request);
+      const headers = new Headers(request.headers);
+      headers.set('X-Room-Id', roomId);
+      return stub.fetch(new Request(request.url, { method: request.method, headers }));
     }
 
     // GET /api/quota?room=<roomId>

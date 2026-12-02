@@ -3,7 +3,7 @@
  * Uses WebCrypto (globalThis.crypto.subtle) so Node 22+ and mobile browsers
  * produce byte-for-byte identical ciphertext + 16-byte auth tag envelopes.
  */
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac } from 'node:crypto';
 
 const subtle = globalThis.crypto.subtle;
 const encoder = new TextEncoder();
@@ -37,6 +37,19 @@ export function keyFingerprint(keyB64) {
   return `${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
 }
 
+/**
+ * Derives a one-way 128-bit room admission token (32 uppercase hex chars) from keyB64.
+ * Proves room membership to the relay to prevent quota drain & history poisoning,
+ * without ever revealing the AES-256-GCM encryption key.
+ */
+export function deriveRoomAuthToken(keyB64) {
+  const raw = fromBase64Url(keyB64);
+  if (raw.byteLength !== 32) {
+    throw new Error('E2EE key must be 32 bytes (256 bits).');
+  }
+  return createHmac('sha256', raw).update('nw:room-auth:v1').digest('hex').slice(0, 32).toUpperCase();
+}
+
 async function importAesKey(keyB64) {
   const raw = fromBase64Url(keyB64);
   if (raw.byteLength !== 32) {
@@ -65,6 +78,7 @@ export async function encryptEnvelope({ roomId, senderId, senderRole, payload, k
     v: 1,
     type: 'cipher',
     roomId,
+    auth: deriveRoomAuthToken(keyB64),
     msgId: id,
     senderId,
     senderRole,

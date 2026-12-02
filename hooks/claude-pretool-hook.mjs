@@ -54,14 +54,25 @@ function emitHookDecision(decision, reason) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
-export async function evaluateHookInput(hookInput, { relayWsUrl = null, roomId = null, keyB64 = null, timeoutMs = 180_000 } = {}) {
+export async function evaluateHookInput(
+  hookInput,
+  { relayWsUrl = null, roomId = null, keyB64 = null, awayMode = null, timeoutMs = 180_000 } = {},
+) {
   const { toolName, command, files, summary, rawInput } = extractInspectionFields(hookInput);
   const risk = classifyRisk({ command, action: `${toolName}: ${summary}`, files });
 
   const minLevel = process.env.NWB_HOOK_MIN_RISK || 'HIGH';
-  const profile = roomId && keyB64 ? { roomId, keyB64, relayWsUrl } : loadOrCreateProfile();
-  const targetRelay = relayWsUrl || process.env.NWB_RELAY_URL || profile.relayWsUrl;
+  const profile = roomId && keyB64 ? { roomId, keyB64, relayWsUrl, awayMode: false } : loadOrCreateProfile();
+  const isAway = awayMode !== null ? Boolean(awayMode) : Boolean(profile.awayMode);
+  const effectiveThreshold = isAway ? 'MEDIUM' : minLevel;
 
+  // Sub-millisecond local fast-path: safe edits/commands never open SQLite or WebSocket
+  // and consume zero cloud relay credits.
+  if (!isHigherOrEqualRisk(risk.level, effectiveThreshold)) {
+    return { intercepted: false, decision: 'passthrough', risk };
+  }
+
+  const targetRelay = relayWsUrl || process.env.NWB_RELAY_URL || profile.relayWsUrl;
   const client = new BridgeClient({
     relayWsUrl: targetRelay,
     roomId: profile.roomId,
@@ -72,18 +83,11 @@ export async function evaluateHookInput(hookInput, { relayWsUrl = null, roomId =
     capabilities: ['approval.gate'],
     dbPath: getLedgerPath('claude-hook'),
     autoReconnect: false,
+    notifyUrl: profile.notifyUrl || process.env.NWB_NOTIFY_URL || '',
   });
 
   try {
     await client.connect();
-    // Wait briefly for room replay to hydrate awayMode if phone toggled it
-    await new Promise((r) => setTimeout(r, 150));
-
-    const effectiveThreshold = client.awayMode ? 'MEDIUM' : minLevel;
-    if (!isHigherOrEqualRisk(risk.level, effectiveThreshold)) {
-      return { intercepted: false, decision: 'passthrough', risk };
-    }
-
     const decision = await client.requestApproval({
       title: `[Claude Code · ${toolName}] ${risk.level} action requires approval`,
       summary,

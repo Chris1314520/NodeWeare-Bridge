@@ -15,7 +15,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { buildPairingUrl, keyFingerprint } from '../src/crypto.mjs';
-import { loadOrCreateProfile, saveProfile, getLedgerPath } from '../src/config.mjs';
+import { loadOrCreateProfile, saveProfile, updateProfileFields, getLedgerPath } from '../src/config.mjs';
 import { createLocalRelayServer, startCloudflaredTunnel } from '../src/local-relay.mjs';
 import { BridgeClient } from '../src/bridge-client.mjs';
 import { runMcpStdioServer } from '../src/mcp-server.mjs';
@@ -79,6 +79,10 @@ async function cmdUp(flags) {
   const reset = Boolean(flags['reset-room']);
 
   const profile = loadOrCreateProfile({ reset, relayWsUrl: `ws://127.0.0.1:${port}` });
+  if (typeof flags['notify-url'] === 'string') {
+    profile.notifyUrl = flags['notify-url'];
+    saveProfile(profile);
+  }
   const server = createLocalRelayServer({
     host,
     port,
@@ -90,7 +94,7 @@ async function cmdUp(flags) {
   let tunnel = null;
 
   if (useTunnel) {
-    console.log('\x1b[36m[tunnel]\x1b[0m Launching cloudflared HTTPS quick tunnel...');
+    console.log('\x1b[36m[tunnel]\x1b[0m Launching cloudflared HTTPS quick tunnel (HTTP/2)...');
     try {
       tunnel = await startCloudflaredTunnel(bound.port);
       publicOrigin = tunnel.publicUrl;
@@ -102,12 +106,30 @@ async function cmdUp(flags) {
     }
   }
 
+  // Keep a local sync listener alive so toggling Away Guard on phone updates ~/.nodeweare-bridge/profile.json!
+  const localAnchor = new BridgeClient({
+    relayWsUrl: `ws://127.0.0.1:${bound.port}`,
+    roomId: profile.roomId,
+    keyB64: profile.keyB64,
+    agentId: 'host-daemon',
+    agentName: 'Host Relay Daemon',
+    tool: 'daemon',
+    capabilities: ['sync.anchor'],
+    dbPath: getLedgerPath('host-daemon'),
+    notifyUrl: profile.notifyUrl || '',
+    onAwayModeChange: (enabled) => updateProfileFields({ awayMode: enabled }),
+  });
+  await localAnchor.connect();
+
   const pairUrl = buildPairingUrl({
     webOrigin: publicOrigin,
     relayWsUrl: null, // PWA auto-derives ws/wss from its own origin
     roomId: profile.roomId,
     keyB64: profile.keyB64,
   });
+  const remoteWss = publicOrigin.startsWith('https://')
+    ? publicOrigin.replace(/^https:/, 'wss:')
+    : `ws://127.0.0.1:${bound.port}`;
 
   console.log('\n==============================================================');
   console.log('  NodeWeare Bridge · E2EE Zero-Knowledge Relay ONLINE');
@@ -117,6 +139,9 @@ async function cmdUp(flags) {
   console.log(`  E2EE Key FP  : ${keyFingerprint(profile.keyB64)}`);
   console.log(`  Local Relay  : ws://127.0.0.1:${bound.port}/ws/${profile.roomId}`);
   console.log(`  Phone Pair   : ${pairUrl}`);
+  if (publicOrigin.startsWith('https://')) {
+    console.log(`  Second PC MCP: nw-bridge mcp --agent-id pc-2 --relay ${remoteWss} --room ${profile.roomId} --key ${profile.keyB64}`);
+  }
   console.log('  (Secret key stays in #fragment — never sent to HTTP servers)');
   console.log('==============================================================\n');
 
@@ -127,6 +152,7 @@ async function cmdUp(flags) {
 
   const shutdown = async () => {
     console.log('\nShutting down NodeWeare Bridge...');
+    await localAnchor.close();
     if (tunnel) tunnel.stop();
     await server.stop();
     process.exit(0);
@@ -151,6 +177,8 @@ async function cmdMcp(flags) {
     agentName,
     tool: typeof flags.tool === 'string' ? flags.tool : 'mcp',
     dbPath: getLedgerPath(agentId),
+    notifyUrl: profile.notifyUrl || process.env.NWB_NOTIFY_URL || '',
+    onAwayModeChange: (enabled) => updateProfileFields({ awayMode: enabled }),
   });
 
   try {

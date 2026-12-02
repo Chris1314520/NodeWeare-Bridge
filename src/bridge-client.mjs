@@ -10,6 +10,7 @@ import { encryptEnvelope, decryptEnvelope } from './crypto.mjs';
 import { validateDecryptedPayload, assertUuidV4 } from './protocol.mjs';
 import { classifyRisk } from './risk.mjs';
 import { BridgeStore } from './store.mjs';
+import { sendRedactedPushAlert } from './notify.mjs';
 
 export class BridgeClient extends EventEmitter {
   constructor({
@@ -23,6 +24,8 @@ export class BridgeClient extends EventEmitter {
     capabilities = ['task.review', 'approval.gate'],
     dbPath = ':memory:',
     autoReconnect = true,
+    notifyUrl = process.env.NWB_NOTIFY_URL || '',
+    onAwayModeChange = null,
   }) {
     super();
     this.relayWsUrl = relayWsUrl.replace(/\/+$/, '');
@@ -35,6 +38,8 @@ export class BridgeClient extends EventEmitter {
     this.capabilities = capabilities;
     this.store = new BridgeStore(dbPath);
     this.autoReconnect = autoReconnect;
+    this.notifyUrl = notifyUrl;
+    this.onAwayModeChange = onAwayModeChange;
 
     /** @type {WebSocket | null} */
     this.ws = null;
@@ -214,6 +219,13 @@ export class BridgeClient extends EventEmitter {
       item,
     });
 
+    if (item.state === 'pending' && this.notifyUrl) {
+      sendRedactedPushAlert(this.notifyUrl, {
+        riskLevel: risk.level,
+        agentName: this.agentName,
+      }).catch(() => {});
+    }
+
     if (!wait) return item;
     if (item.state === 'approved' || item.state === 'rejected' || item.state === 'canceled') {
       return item;
@@ -294,6 +306,9 @@ export class BridgeClient extends EventEmitter {
   }
 
   async decideApproval(taskId, { approved, note = '' }) {
+    if (this.role !== 'mobile') {
+      throw new Error('Only mobile operator role may decide approvals.');
+    }
     const state = approved ? 'approved' : 'rejected';
     const updated = this.store.resolveItem(taskId, { state, decisionNote: note || null });
     await this.sendEncrypted({
@@ -378,8 +393,12 @@ export class BridgeClient extends EventEmitter {
         break;
       }
       case 'away.mode': {
+        if (parsed.senderRole !== 'mobile') break;
         this.awayMode = Boolean(payload.enabled);
         this.store.setSetting('awayMode', this.awayMode);
+        if (typeof this.onAwayModeChange === 'function') {
+          this.onAwayModeChange(this.awayMode);
+        }
         this.emit('awayMode', this.awayMode);
         break;
       }
@@ -395,12 +414,12 @@ export class BridgeClient extends EventEmitter {
         break;
       }
       case 'approval.request': {
-        if (payload.item?.id) {
+        if (payload.item?.id && payload.item.senderId === parsed.senderId) {
           try {
             const { item } = this.store.upsertItem({
               id: payload.item.id,
               kind: 'approval',
-              senderId: payload.item.senderId,
+              senderId: parsed.senderId,
               targetPeer: payload.item.targetPeer || 'mobile',
               title: payload.item.title,
               riskLevel: payload.item.riskLevel || 'LOW',
@@ -414,7 +433,9 @@ export class BridgeClient extends EventEmitter {
         break;
       }
       case 'approval.decision': {
-        if (payload.taskId) {
+        // Strict role boundary: only a 'mobile' peer can approve or reject redline gates.
+        if (parsed.senderRole !== 'mobile') break;
+        if (payload.taskId && (payload.state === 'approved' || payload.state === 'rejected')) {
           const existing = this.store.get(payload.taskId);
           if (existing) {
             const updated = this.store.resolveItem(payload.taskId, {
@@ -428,12 +449,12 @@ export class BridgeClient extends EventEmitter {
         break;
       }
       case 'task.submit': {
-        if (payload.item?.id) {
+        if (payload.item?.id && payload.item.senderId === parsed.senderId) {
           try {
             const { item } = this.store.upsertItem({
               id: payload.item.id,
               kind: 'task',
-              senderId: payload.item.senderId,
+              senderId: parsed.senderId,
               targetPeer: payload.item.targetPeer,
               title: payload.item.title,
               riskLevel: payload.item.riskLevel || 'LOW',
@@ -449,7 +470,8 @@ export class BridgeClient extends EventEmitter {
       case 'task.update': {
         if (payload.taskId) {
           const existing = this.store.get(payload.taskId);
-          if (existing) {
+          // Only the designated targetPeer may complete/fail a delegated task.
+          if (existing && existing.targetPeer === parsed.senderId) {
             const updated = this.store.resolveItem(payload.taskId, {
               state: payload.state,
               decisionNote: payload.decisionNote ?? null,
@@ -464,7 +486,12 @@ export class BridgeClient extends EventEmitter {
       case 'task.cancel': {
         if (payload.taskId) {
           const existing = this.store.get(payload.taskId);
-          if (existing && existing.state === 'pending') {
+          // Only original task sender or mobile operator may cancel.
+          if (
+            existing &&
+            existing.state === 'pending' &&
+            (parsed.senderId === existing.senderId || parsed.senderRole === 'mobile')
+          ) {
             const updated = this.store.resolveItem(payload.taskId, {
               state: 'canceled',
               decisionNote: payload.reason || 'Canceled',
