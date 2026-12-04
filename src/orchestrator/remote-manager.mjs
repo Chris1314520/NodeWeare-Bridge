@@ -10,12 +10,13 @@ import { BridgeClient } from '../bridge-client.mjs';
 import { parsePairingUrl } from '../crypto.mjs';
 
 export class RemotePeerManager extends EventEmitter {
-  constructor({ profile, chatStore, getLocalAgents, runLocalAgentTurn }) {
+  constructor({ profile, chatStore, getLocalAgents, runLocalAgentTurn, authorizeIncomingTurn = null }) {
     super();
     this.profile = profile;
     this.chatStore = chatStore;
     this.getLocalAgents = getLocalAgents;
     this.runLocalAgentTurn = runLocalAgentTurn;
+    this.authorizeIncomingTurn = authorizeIncomingTurn;
 
     /** @type {BridgeClient | null} */
     this.hostClient = null;
@@ -77,7 +78,7 @@ export class RemotePeerManager extends EventEmitter {
     });
   }
 
-  async _handleIncomingRemoteTurn(payload) {
+  async _handleIncomingRemoteTurn(payload, envelope = {}) {
     const { turnId, agentId, messages, systemPrompt } = payload;
     if (!turnId || !agentId || !Array.isArray(messages)) return;
     const allLocal = await this.getLocalAgents();
@@ -92,6 +93,30 @@ export class RemotePeerManager extends EventEmitter {
       return;
     }
 
+    if (typeof this.authorizeIncomingTurn === 'function') {
+      const latestPrompt = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+      const gate = await this.authorizeIncomingTurn({
+        agent,
+        messages,
+        prompt: String(latestPrompt),
+        senderId: envelope.senderId || 'remote-peer',
+        senderRole: envelope.senderRole || 'agent',
+      });
+      if (!gate?.approved) {
+        await this.hostClient
+          ?.sendEncrypted({
+            kind: 'chat.turn.done',
+            turnId,
+            ok: false,
+            error: gate?.note
+              ? `Blocked by ${this.profile.hostName} approval gate: ${gate.note}`
+              : `Blocked by ${this.profile.hostName} approval gate.`,
+          })
+          .catch(() => {});
+        return;
+      }
+    }
+
     try {
       const fullText = await this.runLocalAgentTurn({
         agent,
@@ -103,19 +128,23 @@ export class RemotePeerManager extends EventEmitter {
             .catch(() => {});
         },
       });
-      await this.hostClient.sendEncrypted({
-        kind: 'chat.turn.done',
-        turnId,
-        ok: true,
-        content: fullText,
-      });
+      await this.hostClient
+        ?.sendEncrypted({
+          kind: 'chat.turn.done',
+          turnId,
+          ok: true,
+          content: fullText,
+        })
+        .catch(() => {});
     } catch (err) {
-      await this.hostClient.sendEncrypted({
-        kind: 'chat.turn.done',
-        turnId,
-        ok: false,
-        error: err?.message || String(err),
-      });
+      await this.hostClient
+        ?.sendEncrypted({
+          kind: 'chat.turn.done',
+          turnId,
+          ok: false,
+          error: err?.message || String(err),
+        })
+        .catch(() => {});
     }
   }
 

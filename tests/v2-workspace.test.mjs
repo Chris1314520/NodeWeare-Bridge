@@ -5,6 +5,7 @@ import { scanLocalAgents } from '../src/providers/scanner.mjs';
 import { ChatStore } from '../src/orchestrator/chat-store.mjs';
 import { GroupRouter, parseMentions } from '../src/orchestrator/group-router.mjs';
 import { createNodeWeareHost } from '../src/host-server.mjs';
+import { BridgeClient } from '../src/bridge-client.mjs';
 
 test('v2 Device ID & 6-digit Pairing PIN formats are ToDesk-style clean', () => {
   const devId = generateDeviceId('test-seed');
@@ -150,6 +151,128 @@ test('v2 Full Host Server: Local + Remote E2EE Agent Pulling, 1-on-1 DM, Mixed G
     assert.equal(login.account.name, 'Chris');
     await fetch(`${base}/api/auth/logout`, { method: 'POST' });
   } finally {
+    await host.stop();
+  }
+});
+
+test('v2 Security & Mobile E2EE: Admin API isolated from public relay, receiver approves remote tasks, mobile syncs & dispatches', async () => {
+  const host = await createNodeWeareHost({ host: '127.0.0.1', port: 0, dbPath: ':memory:' });
+  const adminBase = `http://127.0.0.1:${host.port}`;
+  const relayBase = `http://127.0.0.1:${host.relayPort}`;
+  const relayWs = `ws://127.0.0.1:${host.relayPort}`;
+
+  const mobile = new BridgeClient({
+    relayWsUrl: relayWs,
+    roomId: host.profile.roomId,
+    keyB64: host.profile.keyB64,
+    agentId: 'mobile-qa-1',
+    agentName: 'Phone QA',
+    role: 'mobile',
+    tool: 'pwa',
+  });
+  const remoteCaller = new BridgeClient({
+    relayWsUrl: relayWs,
+    roomId: host.profile.roomId,
+    keyB64: host.profile.keyB64,
+    agentId: 'remote-pc-caller',
+    agentName: 'Remote PC',
+    role: 'agent',
+    tool: 'remote-puller',
+  });
+
+  try {
+    // 1) Public relay MUST isolate Desktop Admin APIs (404) while serving Mobile PWA & offline demo
+    assert.notEqual(host.port, host.relayPort, 'Admin port and public relay port must be separated');
+    assert.equal((await fetch(`${relayBase}/api/bootstrap`)).status, 404);
+    assert.equal((await fetch(`${relayBase}/api/providers/scan`, { method: 'POST' })).status, 404);
+    assert.equal((await fetch(`${relayBase}/api/health`)).status, 200);
+    assert.equal((await fetch(`${relayBase}/app.html`)).status, 200);
+    assert.equal((await fetch(`${relayBase}/mobile-demo.html`)).status, 200);
+    const rootRedir = await fetch(`${relayBase}/`, { redirect: 'manual' });
+    assert.equal(rootRedir.status, 302);
+    assert.equal(rootRedir.headers.get('location'), '/app.html');
+
+    // Share local:sim-coder so mobile & remote caller can see it
+    await fetch(`${adminBase}/api/providers/share`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'local:sim-coder', shared: true }),
+    });
+
+    // 2) Mobile connects over E2EE and receives agent.catalog + sync.snapshot
+    let gotCatalog = null;
+    let gotSnapshot = null;
+    const incomingApprovals = [];
+    const taskUpdates = [];
+    mobile.on('message', (p) => {
+      if (p.kind === 'agent.catalog') gotCatalog = p;
+      else if (p.kind === 'sync.snapshot') gotSnapshot = p;
+      else if (p.kind === 'approval.request' && p.item) incomingApprovals.push(p.item);
+      else if (p.kind === 'task.update') taskUpdates.push(p);
+    });
+
+    await mobile.connect();
+    await mobile.sendEncrypted({ kind: 'sync.request' });
+    await new Promise((r) => setTimeout(r, 150));
+
+    assert.ok(gotCatalog?.agents?.some((a) => a.id === 'sim-coder'), 'Mobile should receive shared agent catalog');
+    assert.ok(gotSnapshot && Array.isArray(gotSnapshot.items), 'Mobile should receive sync.snapshot');
+
+    // 3) Receiver-side approval gate intercepts CRITICAL remote turn until mobile rejects/approves
+    const turnResults = new Map();
+    remoteCaller.on('message', (p) => {
+      if (p.kind === 'chat.turn.done') turnResults.set(p.turnId, p);
+    });
+    await remoteCaller.connect();
+
+    const turnRejectId = crypto.randomUUID();
+    await remoteCaller.sendEncrypted({
+      kind: 'chat.turn.request',
+      turnId: turnRejectId,
+      agentId: 'sim-coder',
+      messages: [{ role: 'user', content: 'git push --force origin main' }],
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(incomingApprovals.length, 1, 'CRITICAL remote turn must trigger receiver approval on mobile');
+    assert.equal(turnResults.has(turnRejectId), false, 'Remote turn must stay blocked before decision');
+
+    await mobile.sendEncrypted({
+      kind: 'approval.decision',
+      taskId: incomingApprovals[0].id,
+      state: 'rejected',
+      decisionNote: '禁止强推主干',
+      decidedBy: 'mobile-qa-1',
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const rejectedTurn = turnResults.get(turnRejectId);
+    assert.ok(rejectedTurn, 'Remote caller should receive turn.done after rejection');
+    assert.equal(rejectedTurn.ok, false);
+    assert.match(rejectedTurn.error, /禁止强推主干|approval gate/);
+
+    // 4) Mobile direct task dispatch to shared local agent completes over E2EE
+    const taskId = crypto.randomUUID();
+    await mobile.sendEncrypted({
+      kind: 'task.submit',
+      item: {
+        id: taskId,
+        kind: 'task',
+        senderId: 'mobile-qa-1',
+        targetPeer: 'sim-coder',
+        title: 'Inspect unit tests',
+        riskLevel: 'LOW',
+        state: 'pending',
+        payload: { instructions: 'Summarize auth test status' },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(
+      taskUpdates.some((u) => u.taskId === taskId && u.state === 'completed' && u.result?.output),
+      'Mobile dispatched task should run on shared agent and return completed update',
+    );
+  } finally {
+    await mobile.close();
+    await remoteCaller.close();
     await host.stop();
   }
 });

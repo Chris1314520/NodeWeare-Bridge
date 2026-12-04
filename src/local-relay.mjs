@@ -35,6 +35,7 @@ export function createLocalRelayServer({
   host = '127.0.0.1',
   port = 8780,
   apiHandler = null,
+  publicOnly = false,
   onLog = () => {},
 } = {}) {
   /** @type {Map<string, Set<import('ws').WebSocket>>} */
@@ -68,13 +69,41 @@ export function createLocalRelayServer({
         });
       }
 
-      if (pathname.startsWith('/api/') && typeof apiHandler === 'function') {
+      if (!publicOnly && pathname.startsWith('/api/') && typeof apiHandler === 'function') {
         const handled = await apiHandler(req, res, url);
         if (handled !== false) return;
       }
 
+      // Public relay only serves Mobile PWA, offline demo, shared assets, /api/health, and /ws/*.
+      // Desktop UI and /api/* admin endpoints are strictly unreachable on publicOnly listeners.
+      if (publicOnly) {
+        if (pathname === '/') {
+          res.writeHead(302, { Location: '/app.html', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        const allowedPublic =
+          pathname === '/app' ||
+          pathname === '/app.html' ||
+          pathname === '/mobile-demo.html' ||
+          pathname === '/manifest.json' ||
+          pathname === '/sw.js' ||
+          pathname.startsWith('/assets/');
+        if (!allowedPublic) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not found');
+          return;
+        }
+      }
+
       // Mobile PWA routes always resolve cleanly from web/
-      const isPwaRoute = pathname === '/app' || pathname === '/app.html' || pathname === '/manifest.json' || pathname === '/sw.js';
+      const isPwaRoute =
+        publicOnly ||
+        pathname === '/app' ||
+        pathname === '/app.html' ||
+        pathname === '/mobile-demo.html' ||
+        pathname === '/manifest.json' ||
+        pathname === '/sw.js';
       const hasDesktopDist = existsSync(resolve(DIST_WEB_DIR, 'index.html'));
       const activeRoot = !isPwaRoute && hasDesktopDist ? DIST_WEB_DIR : DEFAULT_WEB_DIR;
 

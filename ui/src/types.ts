@@ -4,6 +4,8 @@ export interface DeviceInfo {
   pairingPin: string;
   fingerprint: string;
   publicOrigin: string;
+  mobileUrl?: string;
+  mobileDemoUrl?: string;
   pairUrl: string;
   qrDataUrl: string;
   awayMode: boolean;

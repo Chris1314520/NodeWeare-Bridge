@@ -66,6 +66,7 @@ Usage:
 
 async function cmdUp(flags) {
   const port = Number(flags.port) || 8780;
+  const relayPort = flags['relay-port'] ? Number(flags['relay-port']) : null;
   const host = typeof flags.host === 'string' ? flags.host : '127.0.0.1';
   const useTunnel = Boolean(flags.tunnel);
   if (typeof flags['notify-url'] === 'string') {
@@ -75,6 +76,7 @@ async function cmdUp(flags) {
   const instance = await createNodeWeareHost({
     host,
     port,
+    relayPort,
     useTunnel,
     onLog: (line) => console.log(`\x1b[90m${line}\x1b[0m`),
   });
@@ -83,12 +85,13 @@ async function cmdUp(flags) {
   console.log('\n==============================================================');
   console.log('  NodeWeare v2.0 · Open-Source Remote Agent Workspace ONLINE');
   console.log('==============================================================');
-  console.log(`  Desktop UI   : http://127.0.0.1:${instance.port}/`);
-  console.log(`  Public URL   : ${instance.publicOrigin}/`);
+  console.log(`  Desktop UI   : http://127.0.0.1:${instance.port}/  (Local Admin Only)`);
+  console.log(`  Mobile / E2EE: ${instance.publicOrigin}/app.html  (Relay Port ${instance.relayPort})`);
+  console.log(`  Offline Demo : ${instance.publicOrigin}/mobile-demo.html`);
   console.log(`  Device ID    : ${instance.profile.deviceId}   |   PIN: ${instance.profile.pairingPin}`);
   console.log(`  E2EE Key FP  : ${keyFingerprint(instance.profile.keyB64)}`);
   console.log(`  Pair URL     : ${pairUrl}`);
-  console.log('  (Secret key stays in #fragment — never transmitted to servers)');
+  console.log('  (Secret key stays in #fragment — Admin API is isolated from relay)');
   console.log('==============================================================\n');
 
   const qrText = await QRCode.toString(pairUrl, { type: 'terminal', small: true });

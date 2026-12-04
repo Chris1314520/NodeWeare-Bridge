@@ -20,6 +20,7 @@ import { ChatStore } from './orchestrator/chat-store.mjs';
 import { GroupRouter } from './orchestrator/group-router.mjs';
 import { RemotePeerManager } from './orchestrator/remote-manager.mjs';
 import { BridgeStore } from './store.mjs';
+import { classifyRisk } from './risk.mjs';
 import { MAX_ENVELOPE_BYTES } from './protocol.mjs';
 
 async function readJson(req) {
@@ -44,19 +45,22 @@ function sendJson(res, status, data) {
 export async function createNodeWeareHost({
   host = '127.0.0.1',
   port = 8780,
+  relayPort = null,
   useTunnel = false,
   dbPath = null,
   onLog = () => {},
 } = {}) {
-  let profile = loadOrCreateProfile({ relayWsUrl: `ws://127.0.0.1:${port}` });
+  let profile = loadOrCreateProfile({ relayWsUrl: `ws://127.0.0.1:${relayPort ?? (port === 0 ? 0 : port + 1)}` });
   const chatStore = new ChatStore(dbPath || getLedgerPath('workspace-chat'));
   const approvalStore = new BridgeStore(dbPath === ':memory:' ? ':memory:' : getLedgerPath('approvals'));
   /** @type {Set<import('node:http').ServerResponse>} */
   const sseClients = new Set();
   /** @type {Map<string, { resolve: Function, timer: any }>} */
   const approvalWaiters = new Map();
+  /** @type {Map<string, object>} */
+  const observedPeers = new Map();
 
-  let cachedLocalAgents = await scanLocalAgents();
+  let cachedLocalAgents = await scanLocalAgents({ sharedIds: profile.sharedAgents });
   let publicOrigin = `http://127.0.0.1:${port}`;
   let tunnel = null;
   let simRemotePeer = null;
@@ -72,12 +76,65 @@ export async function createNodeWeareHost({
     }
   }
 
+  function requestHostApproval({ senderId, agentName, hostName, title, summary, command, diff = null, risk, conversationId = null }) {
+    const id = crypto.randomUUID();
+    const { item } = approvalStore.upsertItem({
+      id,
+      kind: 'approval',
+      senderId: senderId || 'host-gate',
+      targetPeer: 'operator',
+      title,
+      riskLevel: risk.level,
+      payload: {
+        conversationId,
+        agentName,
+        host: hostName || profile.hostName,
+        command: String(command || '').slice(0, 1000),
+        diff,
+        summary,
+        risk,
+      },
+    });
+    broadcastEvent({ type: 'approval.created', item });
+    remoteManager.hostClient?.sendEncrypted({ kind: 'approval.request', item }).catch(() => {});
+
+    return new Promise((resolveGate) => {
+      const timer = setTimeout(() => {
+        approvalWaiters.delete(id);
+        try {
+          approvalStore.resolveItem(id, { state: 'rejected', decisionNote: 'Timed out waiting for approval' });
+        } catch {}
+        resolveGate({ approved: false, note: 'Timed out waiting for approval', approvalId: id });
+      }, 180_000);
+      approvalWaiters.set(id, { resolve: resolveGate, timer });
+    });
+  }
+
   const remoteManager = new RemotePeerManager({
     profile,
     chatStore,
     getLocalAgents: async () => cachedLocalAgents,
     runLocalAgentTurn: ({ agent, messages, systemPrompt, onDelta }) =>
       runProviderTurn({ agent, messages, systemPrompt, onDelta }),
+    authorizeIncomingTurn: async ({ agent, prompt, senderId, senderRole }) => {
+      const risk = classifyRisk({ command: prompt, action: prompt });
+      const needsGate =
+        risk.level === 'HIGH' ||
+        risk.level === 'CRITICAL' ||
+        (Boolean(profile.awayMode) && senderRole !== 'mobile');
+      if (!needsGate) return { approved: true, note: '' };
+      return requestHostApproval({
+        senderId: `host-${profile.deviceId}`,
+        agentName: `${agent.name} (Remote Request)`,
+        hostName: profile.hostName,
+        title: `[${agent.name}] ${risk.level} remote task requires host approval`,
+        summary: `Remote caller "${senderId}" requested execution on ${profile.hostName}.`,
+        command: prompt,
+        risk: risk.level === 'LOW'
+          ? { level: 'MEDIUM', reasons: [{ label: 'Away Guard active on host', labelZh: '宿主机离席拦截已开启' }] }
+          : risk,
+      });
+    },
   });
 
   remoteManager.on('peers_changed', () => {
@@ -101,39 +158,17 @@ export async function createNodeWeareHost({
   const groupRouter = new GroupRouter({
     chatStore,
     onEvent: broadcastEvent,
-    requestApprovalGate: async ({ conversationId, agentMember, prompt, risk }) => {
-      const id = crypto.randomUUID();
-      const { item } = approvalStore.upsertItem({
-        id,
-        kind: 'approval',
-        senderId: agentMember.ref,
-        targetPeer: 'operator',
+    requestApprovalGate: async ({ conversationId, agentMember, prompt, risk }) =>
+      requestHostApproval({
+        senderId: `host-${profile.deviceId}`,
+        agentName: agentMember.name,
+        hostName: agentMember.hostName || profile.hostName,
         title: `[${agentMember.name}] ${risk.level} directive intercepted`,
-        riskLevel: risk.level,
-        payload: {
-          conversationId,
-          agentName: agentMember.name,
-          host: agentMember.hostName || profile.hostName,
-          command: prompt.slice(0, 1000),
-          summary: `Triggered in chat by ${agentMember.name}`,
-          risk,
-        },
-      });
-      broadcastEvent({ type: 'approval.created', item });
-      // Also mirror to paired mobile PWA over E2EE if connected
-      remoteManager.hostClient?.sendEncrypted({ kind: 'approval.request', item }).catch(() => {});
-
-      return new Promise((resolveGate) => {
-        const timer = setTimeout(() => {
-          approvalWaiters.delete(id);
-          try {
-            approvalStore.resolveItem(id, { state: 'rejected', decisionNote: 'Timed out waiting for approval' });
-          } catch {}
-          resolveGate({ approved: false, note: 'Timed out waiting for approval', approvalId: id });
-        }, 180_000);
-        approvalWaiters.set(id, { resolve: resolveGate, timer });
-      });
-    },
+        summary: `Triggered in chat by ${agentMember.name}`,
+        command: prompt,
+        risk,
+        conversationId,
+      }),
     executeAgentTurn: async ({ agentRef, messages, systemPrompt, onDelta }) => {
       const agent = await resolveAgentByRef(agentRef);
       if (!agent) throw new Error(`Agent "${agentRef}" is offline or unavailable.`);
@@ -162,10 +197,22 @@ export async function createNodeWeareHost({
     });
   }
 
-  function decidePendingApproval(id, { approved, note = '' }) {
+  function decidePendingApproval(id, { approved, note = '', broadcastToRoom = true }) {
     const state = approved ? 'approved' : 'rejected';
     const updated = approvalStore.resolveItem(id, { state, decisionNote: note || null });
     broadcastEvent({ type: 'approval.updated', item: updated });
+    if (broadcastToRoom) {
+      remoteManager.hostClient
+        ?.sendEncrypted({
+          kind: 'approval.decision',
+          taskId: id,
+          state,
+          decisionNote: note || null,
+          decidedBy: `host-${profile.deviceId}`,
+          ts: Date.now(),
+        })
+        .catch(() => {});
+    }
     const waiter = approvalWaiters.get(id);
     if (waiter) {
       clearTimeout(waiter.timer);
@@ -203,6 +250,8 @@ export async function createNodeWeareHost({
           pairingPin: profile.pairingPin,
           fingerprint: keyFingerprint(profile.keyB64),
           publicOrigin,
+          mobileUrl: `${publicOrigin}/app.html`,
+          mobileDemoUrl: `${publicOrigin}/mobile-demo.html`,
           pairUrl,
           qrDataUrl,
           awayMode: Boolean(profile.awayMode),
@@ -228,6 +277,9 @@ export async function createNodeWeareHost({
       const body = await readJson(req);
       profile = updateProfileFields({ awayMode: Boolean(body.enabled) });
       broadcastEvent({ type: 'away.updated', enabled: profile.awayMode });
+      remoteManager.hostClient
+        ?.sendEncrypted({ kind: 'away.mode', enabled: profile.awayMode, ts: Date.now() })
+        .catch(() => {});
       return sendJson(res, 200, { ok: true, awayMode: profile.awayMode });
     }
 
@@ -349,9 +401,9 @@ export async function createNodeWeareHost({
           runLocalAgentTurn: ({ agent, messages, systemPrompt, onDelta }) =>
             runProviderTurn({ agent, messages, systemPrompt, onDelta }),
         });
-        await simRemotePeer.startHostRoom(`ws://127.0.0.1:${boundPort}`);
+        await simRemotePeer.startHostRoom(`ws://127.0.0.1:${boundRelayPort}`);
         await remoteManager.connectRemotePeer({
-          relayWsUrl: `ws://127.0.0.1:${boundPort}`,
+          relayWsUrl: `ws://127.0.0.1:${boundRelayPort}`,
           roomId: simRoom,
           keyB64: simKey,
           peerDeviceId: simProfile.deviceId,
@@ -465,33 +517,124 @@ export async function createNodeWeareHost({
     return false;
   }
 
-  const relayServer = createLocalRelayServer({ host, port, apiHandler, onLog });
-  const bound = await relayServer.start();
-  const boundPort = bound.port;
-  publicOrigin = `http://127.0.0.1:${boundPort}`;
-  profile.relayWsUrl = `ws://127.0.0.1:${boundPort}`;
+  // Physically isolate Desktop Admin API (127.0.0.1 loopback only) from Public E2EE Relay + Mobile PWA.
+  const adminServer = createLocalRelayServer({ host: '127.0.0.1', port, apiHandler, publicOnly: false, onLog });
+  const boundAdmin = await adminServer.start();
+  const boundPort = boundAdmin.port;
+
+  const targetRelayPort = relayPort ?? (port === 0 ? 0 : boundPort + 1);
+  const relayServer = createLocalRelayServer({
+    host,
+    port: targetRelayPort,
+    apiHandler: null,
+    publicOnly: true,
+    onLog,
+  });
+  const boundRelay = await relayServer.start();
+  const boundRelayPort = boundRelay.port;
+
+  publicOrigin = `http://127.0.0.1:${boundRelayPort}`;
+  profile.relayWsUrl = `ws://127.0.0.1:${boundRelayPort}`;
   saveProfile(profile);
 
-  await remoteManager.startHostRoom(`ws://127.0.0.1:${boundPort}`);
+  await remoteManager.startHostRoom(`ws://127.0.0.1:${boundRelayPort}`);
 
-  // Bridge mobile PWA approval decisions back into Desktop inline chat approvals!
-  remoteManager.hostClient.on('message', (payload, envelope) => {
-    if (payload.kind === 'approval.decision' && envelope.senderRole === 'mobile' && payload.taskId) {
-      if (approvalWaiters.has(payload.taskId)) {
+  // Bridge Mobile PWA E2EE events (sync snapshots, approvals, away mode, direct task dispatch) with Host!
+  remoteManager.hostClient.on('message', async (payload, envelope) => {
+    if (payload.kind === 'presence' && payload.peer?.agentId && payload.peer.role !== 'mobile' && payload.peer.tool !== 'daemon') {
+      observedPeers.set(payload.peer.agentId, { ...payload.peer, lastSeen: Date.now() });
+    } else if (payload.kind === 'sync.request') {
+      await remoteManager.hostClient
+        ?.sendEncrypted({
+          kind: 'sync.snapshot',
+          peers: Array.from(observedPeers.values()),
+          items: approvalStore.list({ limit: 40 }),
+          awayMode: Boolean(profile.awayMode),
+        })
+        .catch(() => {});
+    } else if (payload.kind === 'approval.decision' && envelope.senderRole === 'mobile' && payload.taskId) {
+      if (approvalWaiters.has(payload.taskId) || approvalStore.get(payload.taskId)?.state === 'pending') {
         decidePendingApproval(payload.taskId, {
           approved: payload.state === 'approved',
           note: payload.decisionNote || '',
+          broadcastToRoom: false,
         });
       }
     } else if (payload.kind === 'away.mode' && envelope.senderRole === 'mobile') {
       profile = updateProfileFields({ awayMode: Boolean(payload.enabled) });
       broadcastEvent({ type: 'away.updated', enabled: profile.awayMode });
+    } else if (payload.kind === 'task.submit' && payload.item?.id && payload.item?.targetPeer) {
+      const targetId = String(payload.item.targetPeer);
+      const localAgent = cachedLocalAgents.find(
+        (a) => (a.id === targetId || a.ref === targetId) && a.sharedToRemote && a.authStatus === 'ready',
+      );
+      if (!localAgent) return;
+      approvalStore.upsertItem({
+        id: payload.item.id,
+        kind: 'task',
+        senderId: payload.item.senderId || envelope.senderId,
+        targetPeer: `host-${profile.deviceId}`,
+        title: payload.item.title || `Task for ${localAgent.name}`,
+        riskLevel: payload.item.riskLevel || 'LOW',
+        payload: payload.item.payload || {},
+      });
+      const prompt = String(payload.item.payload?.instructions || payload.item.title || '');
+      const risk = classifyRisk({ command: prompt, action: prompt });
+      if (risk.level === 'HIGH' || risk.level === 'CRITICAL') {
+        const gate = await requestHostApproval({
+          senderId: `host-${profile.deviceId}`,
+          agentName: localAgent.name,
+          hostName: profile.hostName,
+          title: `[${localAgent.name}] ${risk.level} mobile task requires confirmation`,
+          summary: 'Dispatched from paired Mobile PWA.',
+          command: prompt,
+          risk,
+        });
+        if (!gate.approved) {
+          approvalStore.resolveItem(payload.item.id, { state: 'rejected', decisionNote: gate.note || 'Rejected' });
+          await remoteManager.hostClient.sendEncrypted({
+            kind: 'task.update',
+            taskId: payload.item.id,
+            state: 'rejected',
+            decisionNote: gate.note || 'Blocked by approval gate',
+          });
+          return;
+        }
+      }
+      await remoteManager.hostClient.sendEncrypted({
+        kind: 'task.update',
+        taskId: payload.item.id,
+        state: 'running',
+      });
+      try {
+        const output = await runProviderTurn({
+          agent: localAgent,
+          messages: [{ role: 'user', content: prompt }],
+          systemPrompt: `You are ${localAgent.name} on ${profile.hostName}, executing a mobile-dispatched task concisely.`,
+        });
+        approvalStore.resolveItem(payload.item.id, { state: 'completed', result: { output } });
+        await remoteManager.hostClient.sendEncrypted({
+          kind: 'task.update',
+          taskId: payload.item.id,
+          state: 'completed',
+          result: { output },
+        });
+      } catch (err) {
+        approvalStore.resolveItem(payload.item.id, { state: 'failed', decisionNote: err?.message || String(err) });
+        await remoteManager.hostClient.sendEncrypted({
+          kind: 'task.update',
+          taskId: payload.item.id,
+          state: 'failed',
+          decisionNote: err?.message || String(err),
+        });
+      }
     }
   });
 
   if (useTunnel) {
     try {
-      tunnel = await startCloudflaredTunnel(boundPort);
+      // ONLY tunnel the publicOnly relay port — Desktop Admin API stays strictly on 127.0.0.1!
+      tunnel = await startCloudflaredTunnel(boundRelayPort);
       publicOrigin = tunnel.publicUrl;
       profile = updateProfileFields({ publicUrl: publicOrigin });
     } catch (err) {
@@ -501,6 +644,7 @@ export async function createNodeWeareHost({
 
   return {
     port: boundPort,
+    relayPort: boundRelayPort,
     publicOrigin,
     profile,
     chatStore,
@@ -524,6 +668,7 @@ export async function createNodeWeareHost({
       await remoteManager.close();
       if (tunnel) tunnel.stop();
       await relayServer.stop();
+      await adminServer.stop();
       chatStore.close();
       approvalStore.close();
     },

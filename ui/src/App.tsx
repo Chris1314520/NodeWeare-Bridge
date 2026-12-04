@@ -485,9 +485,14 @@ export function App() {
                     <div style={{ fontSize: 11.5, color: 'var(--muted)' }} className="mono">
                       FP: {device?.fingerprint}
                     </div>
-                    <a href="/app.html" target="_blank" rel="noreferrer" style={{ color: 'var(--cyan)', fontSize: 12.5 }}>
-                      {zh ? '打开手机端 PWA 审批台 ↗' : 'Open Mobile PWA Console ↗'}
-                    </a>
+                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                      <a href={device?.pairUrl || '/app.html'} target="_blank" rel="noreferrer" style={{ color: 'var(--cyan)', fontSize: 12.5 }}>
+                        {zh ? '打开手机端实时控制台 ↗' : 'Open Mobile PWA ↗'}
+                      </a>
+                      <a href={device?.mobileDemoUrl || '/mobile-demo.html'} target="_blank" rel="noreferrer" style={{ color: 'var(--muted)', fontSize: 12.5 }}>
+                        {zh ? '离线演示版 ↗' : 'Offline Demo ↗'}
+                      </a>
+                    </div>
                   </div>
                 </div>
               </div>
