@@ -28,6 +28,26 @@ export function generateSecretKey() {
   return toBase64Url(randomBytes(32));
 }
 
+/**
+ * Generates a ToDesk-style 9-digit formatted Device ID (e.g., "482-910-374")
+ * deterministically from a random seed or newly minted entropy.
+ */
+export function generateDeviceId(seed = null) {
+  const bytes = seed ? createHash('sha256').update(seed).digest() : randomBytes(8);
+  const num = Number(bytes.readBigUInt64BE(0) % 900_000_000n) + 100_000_000;
+  const s = String(num);
+  return `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6, 9)}`;
+}
+
+/**
+ * Generates a 6-digit human-typable pairing PIN (e.g., "839204") for remote PC admission.
+ */
+export function generatePairingPin() {
+  const bytes = randomBytes(4);
+  const num = bytes.readUInt32BE(0) % 1_000_000;
+  return String(num).padStart(6, '0');
+}
+
 export function keyFingerprint(keyB64) {
   const raw = fromBase64Url(keyB64);
   if (raw.byteLength !== 32) {

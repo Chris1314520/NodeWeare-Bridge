@@ -1,7 +1,7 @@
 {
   "name": "nodeweare-bridge",
-  "version": "1.0.0",
-  "description": "End-to-end encrypted multi-machine MCP bridge and mobile approval gate for AI coding agents (Codex, Claude Code, Cursor, Antigravity, local agents).",
+  "version": "2.0.0",
+  "description": "Open-source (MIT) remote-control style desktop workspace, unified local agent manager, multi-agent group chat, and E2EE MCP bridge.",
   "type": "module",
   "license": "MIT",
   "bin": {
@@ -12,8 +12,10 @@
     "node": ">=22.5.0"
   },
   "scripts": {
+    "build:ui": "npm --prefix ui run build",
     "start": "node ./bin/nw-bridge.mjs up",
     "start:tunnel": "node ./bin/nw-bridge.mjs up --tunnel",
+    "desktop": "electron ./desktop/main.cjs",
     "mcp": "node ./bin/nw-bridge.mjs mcp",
     "demo": "node ./bin/nw-bridge.mjs demo",
     "test": "node --test tests/*.test.mjs"

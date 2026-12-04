@@ -1,97 +1,60 @@
-# NodeWeare Bridge
+# NodeWeare v2.0 (MIT Open Source)
 
-**End-to-End Encrypted Multi-Machine MCP Bridge & Mobile Approval Gate for AI Coding Agents.**  
-**跨机多 Agent 协作 MCP 桥 & 手机红线一键审批台（兼容 Codex / Claude Code / Cursor / Antigravity / 本地模型）**
+**Remote-control simplicity for every local & remote AI agent.**  
+**像远程控制软件一样极简的跨电脑多 Agent 桌面工作台：本机 Agent 自动识别与登录统合 + 远程 PC 加密拉入 + 单聊/群组协作 + 红线审批。**
 
-> Works with **any API key, custom `ANTHROPIC_BASE_URL` relay, or local model**. Zero VPN/Tailscale setup. Zero plaintext on the relay server.
-
----
-
-## Why NodeWeare Bridge?
-
-1. **No Official Subscription Lock-In**: Native remote-control tools break when using custom API keys, third-party relays, or mixed vendors. NodeWeare Bridge works over standard **MCP (Model Context Protocol)** with Codex, Claude Code, Cursor, Antigravity, Gemini CLI, and local workers.
-2. **1-Tap Mobile Redline Approval**: Built-in deterministic risk classifier + drop-in Claude Code `PreToolUse` hook catches destructive commands (`rm -rf`, `git push --force`, `DROP TABLE`, secret access) and pushes an E2EE card to your phone PWA — approve, reject, or send guidance without opening `--dangerously-skip-permissions`.
-3. **Cross-Machine / Cross-Agent Handoff**: Delegate bounded JSON tasks between agents (e.g., laptop planner → desktop GPU worker) backed by a durable **SQLite UUIDv4 idempotent ledger** (network drops never duplicate execution; mismatched retries throw `409 Conflict`).
-4. **Zero-Knowledge E2EE (`AES-256-GCM`)**: Your 256-bit room key stays strictly inside the QR pairing URL `#fragment` and local storage. The relay (local or Cloudflare Workers Durable Objects) routes opaque ciphertext only.
+> 100% Free & Open Source (**MIT License**). Zero paywalls, zero token markup, zero plaintext on relays.
 
 ---
 
-## Architecture
+## Core Capabilities
 
-```text
-[PC A: Codex / Claude Code / Cursor]
-        │  Standard MCP (stdio) + Optional PreToolUse Hook
-        ▼
-[NodeWeare Bridge Local Client] ── AES-256-GCM E2EE (UUIDv4 Ledger)
-        │
-        ▼  WebSocket (Ciphertext Only)
-[Local Relay / Cloudflared HTTPS / Cloudflare Workers Hibernation DO]
-        ├──► [Mobile Phone PWA]  (1-Tap Approve / Reject / Away Guard / Quick Dispatch)
-        └──► [PC B: Desktop / GPU Worker Agent]
-```
+1. **ToDesk-Style Simple Desktop Workspace**: Open the app → see your **9-digit Device ID**, **6-digit Pairing PIN**, and QR code. Paste a remote PC's E2EE link to pull its shared agents straight into your sidebar.
+2. **Local Agent Auto-Discovery & Unified Auth (`t3code`-inspired)**: Automatically scans installed local CLIs (**Claude Code, Codex CLI, Gemini CLI, Cursor, Pi, OpenCode, Ollama**) and custom OpenAI-compatible/relay API endpoints without leaking raw keys to the UI. Toggle per-agent **"Share to Remote PCs"**.
+3. **1-on-1 Direct Chat & Multi-Agent Groups (`Grok Bot` / `OpenMausBot` / `Codync`-inspired)**:
+   - Open a **1-on-1 DM** with any Local or Remote Pulled Agent.
+   - Mix **Local + Remote Agents** into a **Group Chat** with 3 anti-token-burn routing modes:
+     - **`@Directed` (`@点名`)**: Only explicitly `@mentioned` agents run.
+     - **`Coordinator` (`组长拆单`)**: Lead agent decomposes tasks, delegates to local/remote teammates, and synthesizes results.
+     - **`Handoff` (`流水线接力`)**: Agents pass the baton via `@handle` up to a hard `maxAutoHops` cap (default `3`).
+4. **Zero-Knowledge E2EE & Redline Approval Guardrails**:
+   - **AES-256-GCM + Room HMAC Admission Token** (`key` lives strictly in URL `#fragment` and local storage).
+   - Deterministic **Redline Risk Engine** (`rm -rf`, `git push --force`, `DROP TABLE`, secret exfil) pauses destructive steps with inline Desktop + Mobile PWA approval cards.
+   - Drop-in **MCP stdio server** (`nw-bridge mcp`) + sub-1ms **Claude Code `PreToolUse` Hook** + zero-knowledge lock-screen wakeup (Bark / `ntfy.sh` / Feishu).
+5. **Optional Account Login**: 1-Click GitHub CLI (`gh`) sign-in or Local Guest mode — account login never bypasses local E2EE pairing.
 
 ---
 
-## 60-Second Quickstart (1 PC + 1 Phone)
+## Quickstart (60 Seconds)
 
-**Requirements:** Node.js `>= 22.5` (uses built-in `node:sqlite` + WebCrypto). Optional: `cloudflared` for instant HTTPS phone pairing over 4G/5G.
+**Requires:** Node.js `>= 22.5` (built-in `node:sqlite` + WebCrypto). Optional: `cloudflared` for instant HTTPS tunneling across CGNAT/4G.
 
 ```bash
-# 1. Install dependencies (only ws + qrcode)
+# 1. Install core & build desktop UI
 npm install
+npm --prefix ui install
+npm run build:ui
 
-# 2. Launch E2EE Relay + Mobile PWA + Instant HTTPS QR Code
+# 2. Launch Unified Desktop Workspace + E2EE Relay + Mobile PWA
+npm start
+# Or with instant free HTTPS tunnel & QR code for Remote PC / Phone:
 npm run start:tunnel
-# (Or double-click Start-NodeWeare-Bridge.cmd on Windows; use `npm start` for localhost-only)
 ```
 
-Scan the terminal QR code with your phone camera → your phone pairs with E2EE automatically and scrubs the secret key from the URL bar.
+Open `http://127.0.0.1:8780/` (or run `npx electron ./desktop/main.cjs` for a standalone desktop window).
 
-### Run the 45-Second Interactive Demo (in a second terminal)
-
-```bash
-npm run demo
-```
-
-This spins up two live E2EE agents (`codex-planner` and `gpu-worker-4090`), sends a live **CRITICAL** approval card (`git push --force` + `rm -rf`) to your phone, adapts to your Reject/Guidance note, and finishes with a real cross-agent task handoff!
-
----
-
-## Connect Codex / Claude Code / Cursor
-
-Print ready-to-paste config snippets for your machine:
+### Connect Codex / Claude Code / Cursor via MCP & Hook
 
 ```bash
 node ./bin/nw-bridge.mjs init-mcp --agent-id codex-laptop
 ```
 
-### Exposed MCP Tools (7)
-- `nw_status` — Connection status, E2EE key fingerprint, Away Guard flag, online peers count
-- `nw_list_peers` — List paired devices/agents and declared capabilities
-- `nw_request_approval` — Push risk-classified approval card to mobile PWA and await decision
-- `nw_delegate_task` — Delegate bounded UUIDv4-idempotent task to another paired agent
-- `nw_poll_inbox` — Pull pending delegated tasks assigned to this agent
-- `nw_complete_task` — Return structured task results over E2EE
-- `nw_check_task` — Inspect durable task/approval state by UUIDv4
+### Self-Host Free Cloudflare E2EE Relay (Optional)
 
----
-
-## Deploy Your Own Zero-Cost Cloud Relay (Cloudflare Workers)
-
-The `cloud-relay/` directory contains a production TypeScript Cloudflare Worker using **SQLite-backed Durable Objects + WebSocket Hibernation** (free tier: 100k req/day; Paid \$5/mo with 20:1 incoming WS discount & \$0 idle duration), global double-redemption protection (`RedeemRegistry`), and Paddle Billing webhook verification.
+`cloud-relay/` is a pure MIT Cloudflare Worker (SQLite Durable Objects + WebSocket Hibernation + 6-digit Pairing Directory) that runs comfortably on Cloudflare's Free Tier:
 
 ```bash
-cd cloud-relay
-npm install
-npx wrangler login
-npx wrangler secret put NWB_REDEEM_SECRET
-npx wrangler deploy
-```
-
-Generate batch HMAC-SHA256 redeem codes for 面包多 / 爱发电 auto-delivery:
-
-```bash
-node ./bin/nw-bridge.mjs codes --sku PACK5K --count 50 --secret "your-16+-char-secret" --out codes.csv
+cd cloud-relay && npm install && npx wrangler deploy
 ```
 
 ---
@@ -102,4 +65,4 @@ node ./bin/nw-bridge.mjs codes --sku PACK5K --count 50 --secret "your-16+-char-s
 npm test
 ```
 
-License: **MIT** (Open-Core Client, Hook & Local Relay).
+See [docs/UPSTREAM-REFERENCES.md](./docs/UPSTREAM-REFERENCES.md) for license boundaries and architectural attributions.

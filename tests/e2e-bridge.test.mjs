@@ -6,17 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { createLocalRelayServer } from '../src/local-relay.mjs';
 import { BridgeClient } from '../src/bridge-client.mjs';
 import { generateRoomId, generateSecretKey } from '../src/crypto.mjs';
-import { generateRedeemCode } from '../src/quota-codes.mjs';
 import { evaluateHookInput } from '../hooks/claude-pretool-hook.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const CLI_PATH = resolve(__dirname, '../bin/nw-bridge.mjs');
 
-test('End-to-End E2EE Relay: Mobile Approval, Cross-Agent Handoff, Claude Hook, Redeem API, and MCP stdio', async () => {
-  const redeemSecret = 'e2e-test-redeem-secret-123456';
-  const relay = createLocalRelayServer({ host: '127.0.0.1', port: 0, redeemSecret });
+test('End-to-End E2EE Relay: Mobile Approval, Cross-Agent Handoff, Claude Hook, and MCP stdio', async () => {
+  const relay = createLocalRelayServer({ host: '127.0.0.1', port: 0 });
   const { port } = await relay.start();
-  const baseHttp = `http://127.0.0.1:${port}`;
   const relayWsUrl = `ws://127.0.0.1:${port}`;
   const roomId = generateRoomId();
   const keyB64 = generateSecretKey();
@@ -107,25 +104,7 @@ test('End-to-End E2EE Relay: Mobile Approval, Cross-Agent Handoff, Claude Hook, 
     );
     assert.equal(hookSafe.intercepted, false);
 
-    // 5) Redeem API endpoint + double-redemption 409 guard
-    const validCode = generateRedeemCode('PACK5K', redeemSecret);
-    const r1 = await fetch(`${baseHttp}/api/redeem`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, code: validCode }),
-    });
-    assert.equal(r1.status, 200);
-    const j1 = await r1.json();
-    assert.equal(j1.quota.packCredits, 25_000);
-
-    const r2 = await fetch(`${baseHttp}/api/redeem`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, code: validCode }),
-    });
-    assert.equal(r2.status, 409);
-
-    // 6) Real MCP stdio JSON-RPC 2.0 subprocess test
+    // 5) Real MCP stdio JSON-RPC 2.0 subprocess test
     const mcpProc = spawn(
       process.execPath,
       [CLI_PATH, 'mcp', '--agent-id', 'mcp-subproc', '--relay', relayWsUrl, '--room', roomId, '--key', keyB64],

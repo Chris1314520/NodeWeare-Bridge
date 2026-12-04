@@ -1,23 +1,20 @@
 /**
- * Local Zero-Knowledge E2EE Relay + Static Host for Landing Page & Mobile PWA.
- *
- * Security property:
- * - Never receives or stores the E2EE secret key in HTTP requests or WebSocket frames.
- * - Only forwards opaque encrypted AES-256-GCM envelopes inside the matching roomId.
- * - Buffers up to 64 recent opaque ciphertext envelopes per room in RAM so a phone
- *   reconnecting after sleep or Wi-Fi->4G switch catches up without plaintext exposure.
+ * Local Zero-Knowledge E2EE Relay + Static Host for Desktop UI & Mobile PWA.
+ * Pure Open-Source (MIT): zero billing/paywall logic; supports mounting custom /api/* handlers
+ * so the Desktop Host Server and E2EE WebSocket Relay share one single clean port.
  */
 import http from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { validateWireEnvelope, ProtocolError, MAX_ENVELOPE_BYTES } from './protocol.mjs';
-import { verifyRedeemCode } from './quota-codes.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
-const WEB_DIR = resolve(__dirname, '../web');
+const DEFAULT_WEB_DIR = resolve(__dirname, '../web');
+const DIST_WEB_DIR = resolve(__dirname, '../web-dist');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -28,6 +25,7 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
 const MAX_ROOM_HISTORY = 64;
@@ -36,7 +34,7 @@ const MAX_CLIENTS_PER_ROOM = 32;
 export function createLocalRelayServer({
   host = '127.0.0.1',
   port = 8780,
-  redeemSecret = process.env.NWB_REDEEM_SECRET || 'nwb-local-dev-secret-change-in-prod',
+  apiHandler = null,
   onLog = () => {},
 } = {}) {
   /** @type {Map<string, Set<import('ws').WebSocket>>} */
@@ -45,17 +43,6 @@ export function createLocalRelayServer({
   const roomCipherHistory = new Map();
   /** @type {Map<string, string>} */
   const roomAuthTokens = new Map();
-  /** @type {Set<string>} */
-  const redeemedCodes = new Set();
-  /** @type {Map<string, {freeUsed: number, packCredits: number, proUntil: number}>} */
-  const localQuotas = new Map();
-
-  function getRoomQuota(roomId) {
-    if (!localQuotas.has(roomId)) {
-      localQuotas.set(roomId, { freeUsed: 0, packCredits: 0, proUntil: 0 });
-    }
-    return localQuotas.get(roomId);
-  }
 
   function sendJson(res, status, body) {
     res.writeHead(status, {
@@ -63,19 +50,6 @@ export function createLocalRelayServer({
       'Cache-Control': 'no-store',
     });
     res.end(JSON.stringify(body));
-  }
-
-  async function readJsonBody(req) {
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of req) {
-      total += chunk.length;
-      if (total > MAX_ENVELOPE_BYTES) {
-        throw new ProtocolError('Request body too large.', 413);
-      }
-      chunks.push(chunk);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   }
 
   const httpServer = http.createServer(async (req, res) => {
@@ -86,70 +60,39 @@ export function createLocalRelayServer({
       if (pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
-          service: 'nodeweare-bridge-local-relay',
+          service: 'nodeweare-oss-host',
+          license: 'MIT',
           mode: 'e2ee-zero-knowledge',
           activeRooms: rooms.size,
           ts: Date.now(),
         });
       }
 
-      if (pathname === '/api/quota' && req.method === 'GET') {
-        const roomId = url.searchParams.get('room') || '';
-        if (!/^nw_[A-Za-z0-9_-]{8,64}$/.test(roomId)) {
-          return sendJson(res, 400, { ok: false, error: 'Invalid room ID.' });
-        }
-        const q = getRoomQuota(roomId);
-        return sendJson(res, 200, {
-          ok: true,
-          mode: 'local-unlimited',
-          roomId,
-          freeMonthlyLimit: 1000,
-          freeUsed: q.freeUsed,
-          packCredits: q.packCredits,
-          proUntil: q.proUntil,
-          proActive: q.proUntil > Date.now(),
-        });
+      if (pathname.startsWith('/api/') && typeof apiHandler === 'function') {
+        const handled = await apiHandler(req, res, url);
+        if (handled !== false) return;
       }
 
-      if (pathname === '/api/redeem' && req.method === 'POST') {
-        const body = await readJsonBody(req);
-        const roomId = String(body.roomId || '');
-        if (!/^nw_[A-Za-z0-9_-]{8,64}$/.test(roomId)) {
-          return sendJson(res, 400, { ok: false, error: 'Invalid room ID.' });
-        }
-        const check = verifyRedeemCode(body.code, redeemSecret);
-        if (!check.valid) {
-          return sendJson(res, 400, { ok: false, error: check.reason });
-        }
-        if (redeemedCodes.has(check.code)) {
-          return sendJson(res, 409, { ok: false, error: 'Code has already been redeemed.' });
-        }
-        redeemedCodes.add(check.code);
-        const q = getRoomQuota(roomId);
-        q.packCredits += check.plan.creditsDelta;
-        if (check.plan.proDays > 0) {
-          const base = Math.max(Date.now(), q.proUntil);
-          q.proUntil = base + check.plan.proDays * 86_400_000;
-        }
-        return sendJson(res, 200, {
-          ok: true,
-          plan: check.plan,
-          quota: {
-            packCredits: q.packCredits,
-            proUntil: q.proUntil,
-            proActive: q.proUntil > Date.now(),
-          },
-        });
-      }
+      // Mobile PWA routes always resolve cleanly from web/
+      const isPwaRoute = pathname === '/app' || pathname === '/app.html' || pathname === '/manifest.json' || pathname === '/sw.js';
+      const hasDesktopDist = existsSync(resolve(DIST_WEB_DIR, 'index.html'));
+      const activeRoot = !isPwaRoute && hasDesktopDist ? DIST_WEB_DIR : DEFAULT_WEB_DIR;
 
-      // Static file hosting for web/ (Landing page + Mobile PWA)
       let relPath = pathname === '/' ? '/index.html' : pathname;
       if (relPath === '/app') relPath = '/app.html';
-      const safePath = resolve(WEB_DIR, `.${relPath}`);
-      if (!safePath.startsWith(WEB_DIR)) {
+      let safePath = resolve(activeRoot, `.${relPath}`);
+      if (!safePath.startsWith(activeRoot)) {
         res.writeHead(403);
         res.end('Forbidden');
         return;
+      }
+
+      // Fallback static asset lookup into web/ for shared icons/PWA scripts
+      if (!existsSync(safePath) && activeRoot === DIST_WEB_DIR) {
+        const fallback = resolve(DEFAULT_WEB_DIR, `.${relPath}`);
+        if (fallback.startsWith(DEFAULT_WEB_DIR) && existsSync(fallback)) {
+          safePath = fallback;
+        }
       }
 
       const content = await readFile(safePath);
@@ -207,7 +150,6 @@ export function createLocalRelayServer({
     peers.add(ws);
     onLog(`[relay] peer joined room=${roomId} (connections=${peers.size})`);
 
-    // Replay recent opaque ciphertext history to help newly connected mobile/agent catch up.
     const history = roomCipherHistory.get(roomId) || [];
     for (const rawFrame of history) {
       if (ws.readyState === ws.OPEN) ws.send(rawFrame);
@@ -236,7 +178,6 @@ export function createLocalRelayServer({
           throw new ProtocolError('Room auth token mismatch.', 403);
         }
 
-        // Store opaque ciphertext in bounded ring buffer
         let buf = roomCipherHistory.get(roomId);
         if (!buf) {
           buf = [];
@@ -245,7 +186,6 @@ export function createLocalRelayServer({
         buf.push(text);
         if (buf.length > MAX_ROOM_HISTORY) buf.shift();
 
-        // Broadcast opaque ciphertext to all other peers in the room
         for (const peer of peers) {
           if (peer !== ws && peer.readyState === peer.OPEN) {
             peer.send(text);
@@ -362,10 +302,6 @@ function spawnCloudflaredOnce(localPort, protocol, timeoutMs) {
   });
 }
 
-/**
- * Spawns `cloudflared tunnel` with buffered URL parsing and automatic HTTP/2 fallback
- * when ISP/CGNAT blocks UDP QUIC (very common on residential networks).
- */
 export async function startCloudflaredTunnel(localPort, { timeoutMs = 18_000 } = {}) {
   try {
     return await spawnCloudflaredOnce(localPort, 'http2', timeoutMs);

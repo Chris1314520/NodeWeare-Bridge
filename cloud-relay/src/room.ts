@@ -1,35 +1,28 @@
 /**
- * Cloudflare Durable Object: Zero-Knowledge Hibernatable E2EE Room + SQLite Quota Ledger.
+ * Pure Open-Source Zero-Knowledge Hibernatable E2EE Room + 6-Digit Pairing Directory.
  *
- * Cost profile on Cloudflare Workers:
- * - Auto-responds to `{"type":"ping"}` without waking the DO ($0 duration cost).
- * - Incoming WebSocket messages count at 20:1 ratio; outgoing messages are free.
- * - Hibernates cleanly when idle ($0 idle connection cost).
- * - Stores ONLY opaque AES-256-GCM ciphertext envelopes + numeric quota counters.
+ * Security invariants:
+ * - Zero paywalls or telemetry; MIT open-source self-hostable on Cloudflare Free Tier.
+ * - Routes opaque AES-256-GCM ciphertext only; enforces per-room HMAC auth token pinning.
+ * - Lightweight sliding-window anti-abuse rate limit (default 120 frames/min per room).
+ * - PairDirectory stores ephemeral 5-minute 9-digit Device ID -> Pairing Handshake offers
+ *   so two PCs can connect ToDesk-style using Device ID + 6-digit PIN (PIN checked via hash).
  */
 import { DurableObject } from 'cloudflare:workers';
-import {
-  CLOUD_PLANS,
-  QuotaState,
-  applyPlanToQuota,
-  consumeRelayCredit,
-  normalizeQuota,
-} from './quota';
 
 export interface Env {
   BRIDGE_ROOM: DurableObjectNamespace;
-  REDEEM_REGISTRY: DurableObjectNamespace;
-  FREE_MONTHLY_MESSAGES?: string;
+  PAIR_DIRECTORY: DurableObjectNamespace;
+  RATE_LIMIT_PER_MINUTE?: string;
   ALLOWED_ORIGINS?: string;
-  NWB_REDEEM_SECRET?: string;
-  PADDLE_WEBHOOK_SECRET?: string;
 }
 
-/**
- * Global singleton Durable Object preventing cross-room double redemption of codes
- * and duplicate Paddle transaction grants.
- */
-export class RedeemRegistry extends DurableObject<Env> {
+const MAX_ENVELOPE_BYTES = 65_536;
+const MAX_HISTORY_ROWS = 48;
+const MAX_SOCKETS_PER_ROOM = 32;
+const PAIR_TTL_MS = 5 * 60_000;
+
+export class PairDirectory extends DurableObject<Env> {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -37,54 +30,83 @@ export class RedeemRegistry extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     this.ctx.blockConcurrencyWhile(async () => {
       this.sql.exec(`
-        CREATE TABLE IF NOT EXISTS global_claims (
-          claim_key TEXT PRIMARY KEY,
+        CREATE TABLE IF NOT EXISTS pair_offers (
+          device_id TEXT PRIMARY KEY,
+          pin_hash TEXT NOT NULL,
+          host_name TEXT NOT NULL,
           room_id TEXT NOT NULL,
-          sku TEXT NOT NULL,
-          claimed_at INTEGER NOT NULL
+          expires_at INTEGER NOT NULL
         );
       `);
     });
   }
 
   async fetch(request: Request): Promise<Response> {
-    if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-    const body = (await request.json().catch(() => ({}))) as {
-      claimKey?: string;
-      roomId?: string;
-      sku?: string;
-    };
-    if (!body.claimKey || !body.roomId || !body.sku) {
-      return Response.json({ ok: false, error: 'Missing claimKey, roomId, or sku.' }, { status: 400 });
-    }
-    const existing = this.sql
-      .exec('SELECT room_id FROM global_claims WHERE claim_key = ?', body.claimKey)
-      .toArray();
-    if (existing.length > 0) {
-      const ownerRoom = String((existing[0] as Record<string, unknown>).room_id);
-      // Crash-safe idempotency: allow same room to retry an interrupted grant; block cross-room reuse.
-      if (ownerRoom === body.roomId) {
-        return Response.json({ ok: true, retrySameRoom: true });
+    const url = new URL(request.url);
+    const now = Date.now();
+    this.sql.exec('DELETE FROM pair_offers WHERE expires_at < ?', now);
+
+    if (url.pathname.endsWith('/register') && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        deviceId?: string;
+        pinHash?: string;
+        hostName?: string;
+        roomId?: string;
+      };
+      if (!body.deviceId || !body.pinHash || !body.roomId) {
+        return Response.json({ ok: false, error: 'Missing deviceId, pinHash, or roomId.' }, { status: 400 });
       }
-      return Response.json({ ok: false, error: 'Code or transaction has already been redeemed.' }, { status: 409 });
+      this.sql.exec(
+        `INSERT INTO pair_offers (device_id, pin_hash, host_name, room_id, expires_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           pin_hash = excluded.pin_hash,
+           host_name = excluded.host_name,
+           room_id = excluded.room_id,
+           expires_at = excluded.expires_at`,
+        body.deviceId,
+        body.pinHash,
+        String(body.hostName || 'Remote PC').slice(0, 64),
+        body.roomId,
+        now + PAIR_TTL_MS,
+      );
+      return Response.json({ ok: true, expiresAt: now + PAIR_TTL_MS });
     }
-    this.sql.exec(
-      'INSERT INTO global_claims (claim_key, room_id, sku, claimed_at) VALUES (?, ?, ?, ?)',
-      body.claimKey,
-      body.roomId,
-      body.sku,
-      Date.now(),
-    );
-    return Response.json({ ok: true });
+
+    if (url.pathname.endsWith('/lookup') && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        deviceId?: string;
+        pinHash?: string;
+      };
+      if (!body.deviceId || !body.pinHash) {
+        return Response.json({ ok: false, error: 'Missing deviceId or pinHash.' }, { status: 400 });
+      }
+      const rows = this.sql
+        .exec('SELECT host_name, room_id, pin_hash FROM pair_offers WHERE device_id = ? AND expires_at >= ?', body.deviceId, now)
+        .toArray();
+      if (rows.length === 0) {
+        return Response.json({ ok: false, error: 'Device not online or pairing PIN expired.' }, { status: 404 });
+      }
+      const row = rows[0] as Record<string, unknown>;
+      if (String(row.pin_hash) !== body.pinHash) {
+        return Response.json({ ok: false, error: 'Invalid 6-digit pairing PIN.' }, { status: 403 });
+      }
+      return Response.json({
+        ok: true,
+        deviceId: body.deviceId,
+        hostName: String(row.host_name),
+        roomId: String(row.room_id),
+      });
+    }
+
+    return new Response('Not found', { status: 404 });
   }
 }
 
-const MAX_ENVELOPE_BYTES = 65_536;
-const MAX_HISTORY_ROWS = 48;
-const MAX_SOCKETS_PER_ROOM = 32;
-
 export class BridgeRoom extends DurableObject<Env> {
   private sql: SqlStorage;
+  private windowStart = 0;
+  private windowCount = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -96,18 +118,6 @@ export class BridgeRoom extends DurableObject<Env> {
           room_id TEXT NOT NULL,
           auth_token TEXT
         );
-        CREATE TABLE IF NOT EXISTS quota (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          month_key TEXT NOT NULL,
-          free_used INTEGER NOT NULL DEFAULT 0,
-          pack_credits INTEGER NOT NULL DEFAULT 0,
-          pro_until INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS redeemed_codes (
-          code TEXT PRIMARY KEY,
-          sku TEXT NOT NULL,
-          redeemed_at INTEGER NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS cipher_history (
           seq INTEGER PRIMARY KEY AUTOINCREMENT,
           frame TEXT NOT NULL,
@@ -116,48 +126,24 @@ export class BridgeRoom extends DurableObject<Env> {
       `);
     });
 
-    // Zero-cost keepalive: Cloudflare handles ping->pong at the edge without waking DO compute.
+    // Edge auto-ping keeps connections alive with $0 Durable Object compute wakeup.
     this.ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'),
     );
   }
 
-  private freeLimit(): number {
-    return Math.max(100, Number(this.env.FREE_MONTHLY_MESSAGES) || 1000);
-  }
-
-  private readQuota(): QuotaState {
-    const rows = this.sql.exec('SELECT month_key, free_used, pack_credits, pro_until FROM quota WHERE id = 1').toArray();
-    if (rows.length === 0) return normalizeQuota(null);
-    const r = rows[0] as Record<string, unknown>;
-    return normalizeQuota({
-      monthKey: String(r.month_key),
-      freeUsed: Number(r.free_used),
-      packCredits: Number(r.pack_credits),
-      proUntil: Number(r.pro_until),
-    });
-  }
-
-  private writeQuota(q: QuotaState): void {
-    this.sql.exec(
-      `INSERT INTO quota (id, month_key, free_used, pack_credits, pro_until)
-       VALUES (1, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         month_key = excluded.month_key,
-         free_used = excluded.free_used,
-         pack_credits = excluded.pack_credits,
-         pro_until = excluded.pro_until`,
-      q.monthKey,
-      q.freeUsed,
-      q.packCredits,
-      q.proUntil,
-    );
+  private allowRate(): boolean {
+    const limit = Math.max(30, Number(this.env.RATE_LIMIT_PER_MINUTE) || 120);
+    const now = Date.now();
+    if (now - this.windowStart >= 60_000) {
+      this.windowStart = now;
+      this.windowCount = 0;
+    }
+    this.windowCount += 1;
+    return this.windowCount <= limit;
   }
 
   async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-
-    // 1) WebSocket Upgrade
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const headerRoomId = request.headers.get('X-Room-Id') || '';
       if (headerRoomId) {
@@ -175,7 +161,6 @@ export class BridgeRoom extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
 
-      // Replay bounded opaque ciphertext ring buffer to help reconnecting mobile clients catch up
       const history = this.sql
         .exec('SELECT frame FROM cipher_history ORDER BY seq DESC LIMIT ?', MAX_HISTORY_ROWS)
         .toArray()
@@ -183,49 +168,10 @@ export class BridgeRoom extends DurableObject<Env> {
       for (const row of history) {
         server.send(String((row as Record<string, unknown>).frame));
       }
-
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2) Quota Query
-    if (url.pathname.endsWith('/quota') && request.method === 'GET') {
-      const q = this.readQuota();
-      return Response.json({
-        ok: true,
-        mode: 'cloudflare-e2ee-relay',
-        freeMonthlyLimit: this.freeLimit(),
-        freeUsed: q.freeUsed,
-        packCredits: q.packCredits,
-        proUntil: q.proUntil,
-        proActive: q.proUntil > Date.now(),
-      });
-    }
-
-    // 3) Internal credit grant invoked by verified RedeemRegistry / Paddle webhook
-    if (url.pathname.endsWith('/grant') && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { sku?: string; txId?: string };
-      const plan = body.sku ? CLOUD_PLANS[body.sku] : null;
-      if (!plan || !body.txId) {
-        return Response.json({ ok: false, error: 'Missing sku or txId' }, { status: 400 });
-      }
-      const idempKey = `GRANT:${body.txId}`;
-      const existing = this.sql.exec('SELECT code FROM redeemed_codes WHERE code = ?', idempKey).toArray();
-      if (existing.length > 0) {
-        const cur = this.readQuota();
-        return Response.json({ ok: true, deduplicated: true, quota: cur });
-      }
-      const next = applyPlanToQuota(this.readQuota(), plan);
-      this.sql.exec(
-        'INSERT INTO redeemed_codes (code, sku, redeemed_at) VALUES (?, ?, ?)',
-        idempKey,
-        plan.sku,
-        Date.now(),
-      );
-      this.writeQuota(next);
-      return Response.json({ ok: true, quota: next });
-    }
-
-    return new Response('Not found', { status: 404 });
+    return new Response('WebSocket upgrade required', { status: 426 });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -260,7 +206,7 @@ export class BridgeRoom extends DurableObject<Env> {
       return;
     }
 
-    // Verify roomId + zero-knowledge HMAC auth token BEFORE charging quota or touching history.
+    // Verify roomId + zero-knowledge HMAC auth token before buffering or broadcasting.
     const metaRows = this.sql.exec('SELECT room_id, auth_token FROM room_meta WHERE id = 1').toArray();
     if (metaRows.length > 0) {
       const meta = metaRows[0] as Record<string, unknown>;
@@ -276,20 +222,11 @@ export class BridgeRoom extends DurableObject<Env> {
       }
     }
 
-    // Metered zero-knowledge relay check
-    const charge = consumeRelayCredit(this.readQuota(), this.freeLimit());
-    if (!charge.allowed) {
-      ws.send(
-        JSON.stringify({
-          type: 'quota_exceeded',
-          error: 'Monthly free relay quota reached. Redeem a non-expiring credit pack or upgrade to Pro.',
-        }),
-      );
+    if (!this.allowRate()) {
+      ws.send(JSON.stringify({ type: 'rate_limited', error: 'Room message rate limit exceeded; retry shortly.' }));
       return;
     }
-    this.writeQuota(charge.next);
 
-    // Store opaque ciphertext in bounded history & broadcast to other peers
     this.sql.exec('INSERT INTO cipher_history (frame, created_at) VALUES (?, ?)', raw, Date.now());
     this.sql.exec(
       `DELETE FROM cipher_history WHERE seq NOT IN (
@@ -303,13 +240,11 @@ export class BridgeRoom extends DurableObject<Env> {
         try {
           peer.send(raw);
         } catch {
-          // stale socket will be cleaned on close
+          // stale socket cleaned on close
         }
       }
     }
   }
 
-  webSocketClose(_ws: WebSocket): void {
-    // Handled natively by Cloudflare Hibernation runtime
-  }
+  webSocketClose(_ws: WebSocket): void {}
 }

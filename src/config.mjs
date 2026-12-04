@@ -5,7 +5,13 @@
 import os from 'node:os';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { generateRoomId, generateSecretKey, keyFingerprint } from './crypto.mjs';
+import {
+  generateRoomId,
+  generateSecretKey,
+  generateDeviceId,
+  generatePairingPin,
+  keyFingerprint,
+} from './crypto.mjs';
 
 export function getDataDir() {
   return process.env.NWB_DATA_DIR || join(os.homedir(), '.nodeweare-bridge');
@@ -13,6 +19,10 @@ export function getDataDir() {
 
 export function getProfilePath() {
   return join(getDataDir(), 'profile.json');
+}
+
+export function getProvidersPath() {
+  return join(getDataDir(), 'providers.json');
 }
 
 export function getLedgerPath(agentId = 'default') {
@@ -27,19 +37,42 @@ export function loadOrCreateProfile({ reset = false, relayWsUrl = null } = {}) {
 
   if (!reset && existsSync(file)) {
     const existing = JSON.parse(readFileSync(file, 'utf8'));
+    let dirty = false;
+    if (!existing.deviceId) {
+      existing.deviceId = generateDeviceId(existing.roomId);
+      dirty = true;
+    }
+    if (!existing.hostName) {
+      existing.hostName = os.hostname();
+      dirty = true;
+    }
+    if (!existing.pairingPin) {
+      existing.pairingPin = generatePairingPin();
+      dirty = true;
+    }
     if (relayWsUrl && existing.relayWsUrl !== relayWsUrl) {
       existing.relayWsUrl = relayWsUrl;
+      dirty = true;
+    }
+    if (dirty) {
       writeFileSync(file, JSON.stringify(existing, null, 2), { mode: 0o600 });
     }
     return existing;
   }
 
   const keyB64 = generateSecretKey();
+  const roomId = generateRoomId();
   const profile = {
-    roomId: generateRoomId(),
+    deviceId: generateDeviceId(roomId),
+    hostName: os.hostname(),
+    pairingPin: generatePairingPin(),
+    roomId,
     keyB64,
     fingerprint: keyFingerprint(keyB64),
     relayWsUrl: relayWsUrl || 'ws://127.0.0.1:8780',
+    awayMode: false,
+    account: null,
+    sharedAgents: [],
     createdAt: new Date().toISOString(),
   };
   writeFileSync(file, JSON.stringify(profile, null, 2), { mode: 0o600 });

@@ -35,7 +35,7 @@
 
     <main id="pwa-main" class="pwa-main"></main>
 
-    <nav class="pwa-tabbar" aria-label="Console Navigation">
+    <nav class="pwa-tabbar" style="grid-template-columns:repeat(2,1fr)" aria-label="Console Navigation">
       <button class="tab-btn active" data-tab="approvals" type="button">
         <span>🛡️</span>
         <span id="tab-approvals-label">Approvals</span>
@@ -43,10 +43,6 @@
       <button class="tab-btn" data-tab="nodes" type="button">
         <span>🖥️</span>
         <span id="tab-nodes-label">Nodes</span>
-      </button>
-      <button class="tab-btn" data-tab="quota" type="button">
-        <span>⚡</span>
-        <span id="tab-quota-label">Quota</span>
       </button>
     </nav>
   </div>

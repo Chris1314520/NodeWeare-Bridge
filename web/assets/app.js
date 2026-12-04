@@ -638,7 +638,6 @@ function render() {
 
   document.getElementById('tab-approvals-label').textContent = t('tabApprovals');
   document.getElementById('tab-nodes-label').textContent = `${t('tabNodes')} (${state.peers.size})`;
-  document.getElementById('tab-quota-label').textContent = t('tabQuota');
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === state.tab);
   });
@@ -651,8 +650,7 @@ function render() {
     content += renderPairPanel();
   }
   if (state.tab === 'approvals') content += renderApprovalsTab();
-  else if (state.tab === 'nodes') content += renderNodesTab();
-  else content += renderQuotaTab();
+  else content += renderNodesTab();
 
   main.innerHTML = content;
   bindDynamicEvents();

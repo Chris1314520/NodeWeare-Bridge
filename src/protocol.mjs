@@ -12,9 +12,13 @@ export const MAX_PEERS = 64;
 const UUID_V4_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const VALID_ROLES = new Set(['agent', 'mobile', 'relay']);
+const VALID_ROLES = new Set(['agent', 'mobile', 'relay', 'host']);
 const VALID_MSG_TYPES = new Set([
   'presence',
+  'agent.catalog',
+  'chat.turn.request',
+  'chat.turn.delta',
+  'chat.turn.done',
   'approval.request',
   'approval.decision',
   'task.submit',
