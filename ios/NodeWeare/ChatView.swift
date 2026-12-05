@@ -6,6 +6,7 @@ import UIKit
 struct ChatView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @AppStorage("nw.nickname") private var nickname = "Chris"
 
     let agent: SharedAgent
@@ -54,7 +55,6 @@ struct ChatView: View {
                                 canSend: canSend,
                                 statusText: statusLabel(line.status)
                             )
-                            .curvedScrollDepthBlur(maxBlur: 7.0, maxScaleDrop: 0.03)
                             .id(line.id)
                             .transition(.asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: 8)),
@@ -91,7 +91,7 @@ struct ChatView: View {
                             .font(.headline)
                             .foregroundStyle(palette.ink)
                             .lineLimit(1)
-                        Text(busy ? "正在输入..." : "\(agent.model ?? agent.provider) · E2EE")
+                        Text(busy ? lang.t("正在输入...", jp: "入力中...", en: "Typing...") : "\(agent.model ?? agent.provider) · E2EE")
                             .font(.caption2)
                             .foregroundStyle(busy ? palette.accent : palette.inkSecondary)
                             .lineLimit(1)
@@ -104,10 +104,10 @@ struct ChatView: View {
                                 showSearch.toggle()
                                 if !showSearch { search = "" }
                             }
-                        } label: { Label(showSearch ? "关闭搜索" : "搜索聊天记录", systemImage: "magnifyingglass") }
+                        } label: { Label(showSearch ? lang.t("关闭搜索", jp: "検索を閉じる", en: "Close Search") : lang.t("搜索聊天记录", jp: "履歴を検索", en: "Search Messages"), systemImage: "magnifyingglass") }
 
                         ShareLink(item: exportText) {
-                            Label("分享会话文本", systemImage: "square.and.arrow.up")
+                            Label(lang.t("分享会话文本", jp: "会話を共有", en: "Share Transcript"), systemImage: "square.and.arrow.up")
                         }
                         .disabled(lines.isEmpty)
 
@@ -115,18 +115,18 @@ struct ChatView: View {
                             withAnimation(.easeOut(duration: 0.25)) {
                                 proxy.scrollTo("bottom", anchor: .bottom)
                             }
-                        } label: { Label("滚到最新消息", systemImage: "arrow.down.circle") }
+                        } label: { Label(lang.t("滚到最新消息", jp: "最新へスクロール", en: "Jump to Latest"), systemImage: "arrow.down.circle") }
 
                         Button(role: .destructive) {
                             clearing = true
-                        } label: { Label("清空本次会话", systemImage: "trash") }
+                        } label: { Label(lang.t("清空本次会话", jp: "この会話を消去", en: "Clear Session"), systemImage: "trash") }
                             .disabled(busy || lines.isEmpty)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .font(.title3)
                             .foregroundStyle(palette.ink)
                             .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("会话操作")
+                            .accessibilityLabel(lang.t("会话操作", jp: "チャットメニュー", en: "Chat Actions"))
                     }
                 }
             }
@@ -136,11 +136,11 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             composerBar(palette: palette)
         }
-        .confirmationDialog("清空本次会话？", isPresented: $clearing) {
-            Button("清空", role: .destructive) { workspace.clearThread(agent) }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(lang.t("清空本次会话？", jp: "この会話を消去しますか？", en: "Clear This Session?"), isPresented: $clearing) {
+            Button(lang.t("清空", jp: "消去", en: "Clear"), role: .destructive) { workspace.clearThread(agent) }
+            Button(lang.t("取消", jp: "キャンセル", en: "Cancel"), role: .cancel) {}
         } message: {
-            Text("只清除 iPhone 当前运行中的聊天记录。")
+            Text(lang.t("只清除 iPhone 当前运行中的聊天记录。", jp: "この iPhone の実行中セッション履歴のみ消去します。", en: "Clears only the in-memory messages on this iPhone."))
         }
     }
 
@@ -149,7 +149,7 @@ struct ChatView: View {
             Image(systemName: "magnifyingglass")
                 .font(.footnote)
                 .foregroundStyle(palette.inkTertiary)
-            TextField("搜索本次对话", text: $search)
+            TextField(lang.t("搜索本次对话", jp: "この会話を検索", en: "Search this chat"), text: $search)
                 .font(.subheadline)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -176,7 +176,9 @@ struct ChatView: View {
             Text(agent.name)
                 .font(.title3.bold())
                 .foregroundStyle(palette.ink)
-            Text(canSend ? "端到端加密通道已就绪，发条消息开始对话。" : "等待电脑端在线后即可开始对话。")
+            Text(canSend
+                ? lang.t("端到端加密通道已就绪，发条消息开始对话。", jp: "E2EE 暗号化チャネル準備完了。メッセージを送信して開始できます。", en: "End-to-end encrypted channel ready. Send a message to begin.")
+                : lang.t("等待电脑端在线后即可开始对话。", jp: "PC がオンラインになるとチャットできます。", en: "Waiting for your computer to come online."))
                 .font(.subheadline)
                 .foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center)
@@ -203,7 +205,7 @@ struct ChatView: View {
 
         return VStack(spacing: 6) {
             HStack(alignment: .bottom, spacing: 10) {
-                TextField("发消息给 \(agent.name)...", text: $draft, axis: .vertical)
+                TextField(lang.t("发消息给 \(agent.name)...", jp: "\(agent.name) にメッセージ...", en: "Message \(agent.name)..."), text: $draft, axis: .vertical)
                     .accessibilityIdentifier("chat-input")
                     .font(.body)
                     .lineLimit(1...5)
@@ -234,7 +236,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(SpringPressButtonStyle(scale: 0.90, haptic: false))
                     .disabled(!canSend)
-                    .accessibilityLabel("停止回复")
+                    .accessibilityLabel(lang.t("停止回复", jp: "応答を停止", en: "Stop Reply"))
                 } else {
                     Button {
                         if workspace.chat(draft, with: agent) {
@@ -255,12 +257,15 @@ struct ChatView: View {
                     }
                     .buttonStyle(SpringPressButtonStyle(scale: 0.90, haptic: false))
                     .disabled(sendDisabled)
-                    .accessibilityLabel("发送")
+                    .accessibilityLabel(lang.t("发送", jp: "送信", en: "Send"))
                 }
             }
 
             HStack(spacing: 8) {
-                Label(canSend ? "端到端加密 · 共享会话" : "电脑未连接或 Agent 已取消共享", systemImage: canSend ? "lock.fill" : "wifi.slash")
+                Label(canSend
+                    ? lang.t("端到端加密 · 共享会话", jp: "E2EE · 共有チャット", en: "End-to-End Encrypted · Shared")
+                    : lang.t("电脑未连接或 Agent 已取消共享", jp: "PC 未接続または共有解除済み", en: "Desktop offline or agent unshared"),
+                    systemImage: canSend ? "lock.fill" : "wifi.slash")
                     .lineLimit(1)
                     .foregroundStyle(palette.inkTertiary)
                 Spacer(minLength: 4)
@@ -292,11 +297,11 @@ struct ChatView: View {
 
     private func statusLabel(_ value: String) -> String {
         switch value {
-        case "streaming": return "正在回复"
-        case "stopping": return "等待电脑确认停止"
-        case "stopped": return "已停止"
-        case "error": return "回复失败"
-        case "interrupted": return "连接中断，结果未确认"
+        case "streaming": return lang.t("正在回复", jp: "応答中", en: "Replying")
+        case "stopping": return lang.t("等待电脑确认停止", jp: "停止を確認中", en: "Stopping...")
+        case "stopped": return lang.t("已停止", jp: "停止済み", en: "Stopped")
+        case "error": return lang.t("回复失败", jp: "応答に失敗", en: "Failed")
+        case "interrupted": return lang.t("连接中断，结果未确认", jp: "接続が中断されました", en: "Connection interrupted")
         default: return value
         }
     }
@@ -310,6 +315,7 @@ private struct ChatBubbleRow: View {
     let statusText: String
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         let palette = AppPalette(scheme: scheme)
@@ -337,8 +343,8 @@ private struct ChatBubbleRow: View {
                             .shadow(color: palette.userBubble.opacity(0.22), radius: 8, y: 3)
                         )
                         .contextMenu {
-                            Button { UIPasteboard.general.string = line.text } label: { Label("复制消息", systemImage: "doc.on.doc") }
-                            ShareLink(item: line.text) { Label("分享消息", systemImage: "square.and.arrow.up") }
+                            Button { UIPasteboard.general.string = line.text } label: { Label(lang.t("复制消息", jp: "メッセージをコピー", en: "Copy Message"), systemImage: "doc.on.doc") }
+                            ShareLink(item: line.text) { Label(lang.t("分享消息", jp: "メッセージを共有", en: "Share Message"), systemImage: "square.and.arrow.up") }
                         }
 
                     if line.status != "done" {
@@ -398,8 +404,8 @@ private struct ChatBubbleRow: View {
                         .shadow(color: palette.cardShadow, radius: 8, y: 3)
                     )
                     .contextMenu {
-                        Button { UIPasteboard.general.string = line.text } label: { Label("复制回复", systemImage: "doc.on.doc") }
-                        ShareLink(item: line.text) { Label("分享回复", systemImage: "square.and.arrow.up") }
+                        Button { UIPasteboard.general.string = line.text } label: { Label(lang.t("复制回复", jp: "返信をコピー", en: "Copy Reply"), systemImage: "doc.on.doc") }
+                        ShareLink(item: line.text) { Label(lang.t("分享回复", jp: "返信を共有", en: "Share Reply"), systemImage: "square.and.arrow.up") }
                     }
 
                     if line.status != "done" {

@@ -7,13 +7,15 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: String {
+    func title(for lang: AppLanguage) -> String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "白天"
-        case .dark: return "黑夜"
+        case .system: return lang.t("跟随系统", jp: "システム", en: "System")
+        case .light: return lang.t("白天", jp: "ライト", en: "Light")
+        case .dark: return lang.t("黑夜", jp: "ダーク", en: "Dark")
         }
     }
+
+    var title: String { title(for: .cn) }
 
     var icon: String {
         switch self {
@@ -41,15 +43,17 @@ enum AppTab: Int, CaseIterable, Identifiable, Hashable {
 
     var id: Int { rawValue }
 
-    var title: String {
+    func title(for lang: AppLanguage) -> String {
         switch self {
-        case .devices: return "设备"
+        case .devices: return lang.t("设备", jp: "デバイス", en: "Devices")
         case .agents: return "Agent"
-        case .me: return "我"
-        case .activity: return "活动"
-        case .settings: return "设置"
+        case .me: return lang.t("我", jp: "マイ", en: "Me")
+        case .activity: return lang.t("活动", jp: "活動", en: "Activity")
+        case .settings: return lang.t("设置", jp: "設定", en: "Settings")
         }
     }
+
+    var title: String { title(for: .cn) }
 
     var symbol: String {
         switch self {

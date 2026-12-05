@@ -5,14 +5,20 @@ private enum ActivityFilter: String, CaseIterable, Identifiable {
     case all
 
     var id: String { rawValue }
-    var title: String { self == .pending ? "待处理" : "全部记录" }
+    func title(for lang: AppLanguage) -> String {
+        switch self {
+        case .pending: return lang.t("待处理", jp: "承認待ち", en: "Pending")
+        case .all: return lang.t("全部记录", jp: "すべて", en: "All Activity")
+        }
+    }
     var accessibilityID: String { self == .pending ? "activity-filter-pending" : "activity-filter-all" }
 }
 
-/// Activity feed & redline approval gate with localized Chinese states and vermilion redline markers.
+/// Activity feed & redline approval gate with localized states and vermilion redline markers.
 struct ActivityView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var filter: ActivityFilter = .pending
     @State private var rejecting: ActivityItem?
 
@@ -29,11 +35,11 @@ struct ActivityView: View {
             VStack(spacing: 14) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("活动")
+                        Text(lang.t("活动", jp: "活動", en: "Activity"))
                             .font(.largeTitle.bold())
                             .tracking(-0.4)
                             .foregroundStyle(palette.ink)
-                        Text("红线审批与桌面端任务轨迹")
+                        Text(lang.t("红线审批与桌面端任务轨迹", jp: "安全承認とデスクトップ実行履歴", en: "Redline approvals and desktop activity"))
                             .font(.footnote)
                             .foregroundStyle(palette.inkSecondary)
                     }
@@ -44,8 +50,8 @@ struct ActivityView: View {
                 LiquidGlassSegmentedControl(
                     options: ActivityFilter.allCases,
                     selection: $filter,
-                    title: { $0.title },
-                    accessibilityID: { $0.title }
+                    title: { $0.title(for: lang) },
+                    accessibilityID: { $0.title(for: lang) }
                 )
 
                 if filteredItems.isEmpty {
@@ -60,22 +66,24 @@ struct ActivityView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
-        .trackVerticalScrollDepth()
-        .background(palette.canvas.ignoresSafeArea())
         .refreshable { workspace.refresh() }
         .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog(
-            "拒绝此操作？",
+            lang.t("拒绝此操作？", jp: "この操作を拒否しますか？", en: "Reject This Action?"),
             isPresented: Binding(get: { rejecting != nil }, set: { if !$0 { rejecting = nil } }),
             titleVisibility: .visible
         ) {
-            Button("确认拒绝", role: .destructive) {
+            Button(lang.t("确认拒绝", jp: "拒否を確定", en: "Confirm Reject"), role: .destructive) {
                 if let item = rejecting { workspace.reject(item) }
                 rejecting = nil
             }
-            Button("取消", role: .cancel) { rejecting = nil }
+            Button(lang.t("取消", jp: "キャンセル", en: "Cancel"), role: .cancel) { rejecting = nil }
         } message: {
-            Text("拒绝信号会加密发往电脑端并立即拦截该高危动作。")
+            Text(lang.t(
+                "拒绝信号会加密发往电脑端并立即拦截该高危动作。",
+                jp: "拒否シグナルを暗号化して PC へ送信し、高リスク操作を即時ブロックします。",
+                en: "An encrypted rejection is sent to your computer to block this high-risk action immediately."
+            ))
         }
     }
 
@@ -88,11 +96,17 @@ struct ActivityView: View {
                     .padding(14)
                     .background((filter == .pending ? palette.onlineSoft : palette.accentSoft), in: Circle())
 
-                Text(workspace.connection == .online ? (filter == .pending ? "当前无待审批红线" : "暂无活动记录") : "等待电脑同步")
+                Text(workspace.connection == .online
+                    ? (filter == .pending
+                        ? lang.t("当前无待审批红线", jp: "承認待ちの操作はありません", en: "No Pending Approvals")
+                        : lang.t("暂无活动记录", jp: "アクティビティ履歴はありません", en: "No Activity Yet"))
+                    : lang.t("等待电脑同步", jp: "PC との同期待機中", en: "Waiting for Desktop Sync"))
                     .font(.headline)
                     .foregroundStyle(palette.ink)
 
-                Text(workspace.connection == .online ? "桌面端触发需要确认的敏感操作时，会立刻推送到这里。" : "连上你的电脑后，这里会实时同步审批和任务状态。")
+                Text(workspace.connection == .online
+                    ? lang.t("桌面端触发需要确认的敏感操作时，会立刻推送到这里。", jp: "デスクトップで確認が必要な操作が発生すると、ここに即時通知されます。", en: "Sensitive desktop actions requiring review will appear here in real time.")
+                    : lang.t("连上你的电脑后，这里会实时同步审批和任务状态。", jp: "PC に接続すると、承認やタスク状況がリアルタイムで同期されます。", en: "Connect your computer to sync approvals and task updates in real time."))
                     .font(.subheadline)
                     .foregroundStyle(palette.inkSecondary)
                     .multilineTextAlignment(.center)
@@ -114,7 +128,7 @@ struct ActivityView: View {
 
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(alignment: .top, spacing: 8) {
-                        Text(item.title ?? "任务")
+                        Text(item.title ?? lang.t("任务", jp: "タスク", en: "Task"))
                             .font(.headline)
                             .foregroundStyle(palette.ink)
                         Spacer()
@@ -139,7 +153,7 @@ struct ActivityView: View {
                     }
 
                     if let command = item.payload?.command, !command.isEmpty {
-                        DisclosureGroup("查看操作详情") {
+                        DisclosureGroup(lang.t("查看操作详情", jp: "詳細を表示", en: "View Details")) {
                             Text(command)
                                 .font(.caption.monospaced())
                                 .foregroundStyle(palette.ink)
@@ -162,14 +176,14 @@ struct ActivityView: View {
                     if isPendingApproval {
                         Divider().overlay(palette.hairline)
                         HStack(spacing: 10) {
-                            Text("批准请返回电脑端操作")
+                            Text(lang.t("批准请返回电脑端操作", jp: "承認は PC 側で行ってください", en: "Approve on desktop"))
                                 .font(.caption)
                                 .foregroundStyle(palette.inkSecondary)
                             Spacer()
                             Button {
                                 rejecting = item
                             } label: {
-                                Label("拒绝此操作", systemImage: "xmark.shield.fill")
+                                Label(lang.t("拒绝此操作", jp: "拒否する", en: "Reject"), systemImage: "xmark.shield.fill")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 14)
@@ -191,13 +205,22 @@ struct ActivityView: View {
     private func statusBadge(_ state: String, palette: AppPalette) -> some View {
         let info: (String, Color, Color) = {
             switch state.lowercased() {
-            case "pending": return ("待处理", palette.redline, palette.redlineSoft)
-            case "completed", "approved": return (state.lowercased() == "approved" ? "已批准" : "已完成", palette.online, palette.onlineSoft)
-            case "rejected": return ("已拒绝", palette.redline, palette.redlineSoft)
-            case "failed", "error": return ("失败", palette.redline, palette.redlineSoft)
-            case "cancelled", "stopped": return ("已取消", palette.inkSecondary, palette.surfaceMuted)
-            case "running": return ("执行中", palette.accent, palette.accentSoft)
-            default: return (state, palette.inkSecondary, palette.surfaceMuted)
+            case "pending":
+                return (lang.t("待处理", jp: "承認待ち", en: "Pending"), palette.redline, palette.redlineSoft)
+            case "approved":
+                return (lang.t("已批准", jp: "承認済み", en: "Approved"), palette.online, palette.onlineSoft)
+            case "completed":
+                return (lang.t("已完成", jp: "完了", en: "Done"), palette.online, palette.onlineSoft)
+            case "rejected":
+                return (lang.t("已拒绝", jp: "拒否済み", en: "Rejected"), palette.redline, palette.redlineSoft)
+            case "failed", "error":
+                return (lang.t("失败", jp: "失敗", en: "Failed"), palette.redline, palette.redlineSoft)
+            case "cancelled", "stopped":
+                return (lang.t("已取消", jp: "キャンセル", en: "Cancelled"), palette.inkSecondary, palette.surfaceMuted)
+            case "running":
+                return (lang.t("执行中", jp: "実行中", en: "Running"), palette.accent, palette.accentSoft)
+            default:
+                return (state, palette.inkSecondary, palette.surfaceMuted)
             }
         }()
 
@@ -213,10 +236,10 @@ struct ActivityView: View {
         let upper = risk.uppercased()
         let label: String = {
             switch upper {
-            case "LOW": return "低风险"
-            case "MEDIUM": return "中风险"
-            case "HIGH": return "高风险"
-            case "CRITICAL": return "极高风险"
+            case "LOW": return lang.t("低风险", jp: "低リスク", en: "Low Risk")
+            case "MEDIUM": return lang.t("中风险", jp: "中リスク", en: "Medium Risk")
+            case "HIGH": return lang.t("高风险", jp: "高リスク", en: "High Risk")
+            case "CRITICAL": return lang.t("极高风险", jp: "最高リスク", en: "Critical")
             default: return risk
             }
         }()

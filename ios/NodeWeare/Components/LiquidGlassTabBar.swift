@@ -14,6 +14,7 @@ struct LiquidGlassTabBar: View {
     let onLiveScrub: (CGFloat?) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
         #if compiler(>=6.2)
@@ -22,6 +23,7 @@ struct LiquidGlassTabBar: View {
                 selectedTab: selectedTab,
                 pendingApprovals: pendingApprovals,
                 isDark: scheme == .dark,
+                language: lang,
                 onSelect: onSelect
             )
             .frame(height: AppMetrics.tabBarHeight)
@@ -56,6 +58,7 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
     let selectedTab: AppTab
     let pendingApprovals: Int
     let isDark: Bool
+    let language: AppLanguage
     let onSelect: (AppTab) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -64,7 +67,7 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
 
     func makeUIView(context: Context) -> NativeGlassTabContainerView {
         let tabs = AppTab.allCases
-        let control = NodeWeareTabSegmentedControl(items: tabs.map { $0.title })
+        let control = NodeWeareTabSegmentedControl(items: tabs.map { $0.title(for: language) })
         control.showsLargeContentViewer = false
         control.selectedSegmentIndex = selectedTab.rawValue
         control.addTarget(
@@ -73,7 +76,7 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
             for: .valueChanged
         )
         let container = NativeGlassTabContainerView(segmentedControl: control)
-        configureTabs(on: control, isDark: isDark, pendingApprovals: pendingApprovals)
+        configureTabs(on: control, isDark: isDark, pendingApprovals: pendingApprovals, language: language)
         return container
     }
 
@@ -88,9 +91,10 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
             ? UIColor.white.withAlphaComponent(0.14)
             : UIColor.black.withAlphaComponent(0.06)
 
-        if context.coordinator.lastPendingApprovals != pendingApprovals {
+        if context.coordinator.lastPendingApprovals != pendingApprovals || context.coordinator.lastLanguage != language {
             context.coordinator.lastPendingApprovals = pendingApprovals
-            configureTabs(on: control, isDark: isDark, pendingApprovals: pendingApprovals)
+            context.coordinator.lastLanguage = language
+            configureTabs(on: control, isDark: isDark, pendingApprovals: pendingApprovals, language: language)
         }
 
         if !control.isTrackingTouch && control.selectedSegmentIndex != selectedTab.rawValue {
@@ -102,17 +106,18 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
     private func configureTabs(
         on control: NodeWeareTabSegmentedControl,
         isDark: Bool,
-        pendingApprovals: Int
+        pendingApprovals: Int,
+        language: AppLanguage
     ) {
         let tabs = AppTab.allCases
         let palette = AppPalette(scheme: isDark ? .dark : .light)
         for (idx, tab) in tabs.enumerated() {
-            control.setTitle(tab.title, forSegmentAt: idx)
+            control.setTitle(tab.title(for: language), forSegmentAt: idx)
             control.setWidth(0, forSegmentAt: idx)
         }
         let baseViews = tabs.map { tab in
             NativeTabItemContentView(
-                title: tab.title,
+                title: tab.title(for: language),
                 symbolName: tab.symbol,
                 badgeCount: tab == .activity ? pendingApprovals : 0,
                 badgeColor: UIColor(palette.redline)
@@ -120,12 +125,13 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
         }
         let accentViews = tabs.map { tab in
             NativeTabItemContentView(
-                title: tab.title,
+                title: tab.title(for: language),
                 symbolName: tab.activeSymbol,
                 badgeCount: tab == .activity ? pendingApprovals : 0,
                 badgeColor: UIColor(palette.redline)
             )
         }
+        control.currentLanguage = language
         control.activeTintColor = UIColor(palette.accent)
         control.inactiveTintColor = UIColor(palette.inkSecondary)
         control.configureContentViews(baseViews, accent: accentViews)
@@ -135,10 +141,12 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
     final class Coordinator: NSObject {
         var parent: NativeIOS26GlassTabBar
         var lastPendingApprovals: Int
+        var lastLanguage: AppLanguage
 
         init(parent: NativeIOS26GlassTabBar) {
             self.parent = parent
             self.lastPendingApprovals = parent.pendingApprovals
+            self.lastLanguage = parent.language
         }
 
         @objc func segmentChanged(_ control: UISegmentedControl) {
@@ -207,6 +215,7 @@ private final class NodeWeareTabSegmentedControl: UISegmentedControl {
     private var stableFrames = 0
     private weak var cachedIndicator: UIView?
 
+    var currentLanguage: AppLanguage = .cn
     var activeTintColor: UIColor = .systemBlue { didSet { applyColors() } }
     var inactiveTintColor: UIColor = .secondaryLabel { didSet { applyColors() } }
 
@@ -257,6 +266,8 @@ private final class NodeWeareTabSegmentedControl: UISegmentedControl {
         contentViews = base
         accentViews = accent
         setNeedsLayout()
+        layoutIfNeeded()
+        refreshIndicatorMasks()
     }
 
     private func injectIfNeeded() {
@@ -266,7 +277,7 @@ private final class NodeWeareTabSegmentedControl: UISegmentedControl {
         for (index, segment) in segments.enumerated() {
             let tab = AppTab.allCases[index]
             segment.accessibilityIdentifier = tab.accessibilityID
-            segment.accessibilityLabel = tab.title
+            segment.accessibilityLabel = tab.title(for: currentLanguage)
 
             if segment.viewWithTag(Self.baseTag) == nil {
                 let view = contentViews[index]
@@ -578,6 +589,7 @@ private struct FallbackMetalGlassTabBar: View {
     let onLiveScrub: (CGFloat?) -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var scrubProgress: CGFloat? = nil
     @State private var isScrubbing = false
     @State private var lastHapticIndex = 0
@@ -635,7 +647,7 @@ private struct FallbackMetalGlassTabBar: View {
                                             .offset(x: 6, y: -3)
                                     }
                                 }
-                                Text(tab.title)
+                                Text(tab.title(for: lang))
                                     .font(.system(size: 10, weight: focus > 0.5 ? .semibold : .medium))
                             }
                             .foregroundStyle(focus > 0.45 ? palette.accent : palette.inkSecondary)

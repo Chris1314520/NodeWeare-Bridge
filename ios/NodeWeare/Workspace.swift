@@ -31,7 +31,18 @@ struct ChatLine: Identifiable {
 
 @MainActor
 final class Workspace: ObservableObject {
-    enum Connection: String { case idle = "未连接", connecting = "连接中", online = "已同步", offline = "连接中断" }
+    enum Connection: String {
+        case idle = "未连接", connecting = "连接中", online = "已同步", offline = "连接中断"
+
+        func label(for lang: AppLanguage) -> String {
+            switch self {
+            case .idle: return lang.t("未连接", jp: "未接続", en: "Idle")
+            case .connecting: return lang.t("连接中", jp: "接続中", en: "Connecting")
+            case .online: return lang.t("已同步", jp: "同期済み", en: "Synced")
+            case .offline: return lang.t("连接中断", jp: "オフライン", en: "Offline")
+            }
+        }
+    }
     @Published private(set) var pairings: [Pairing] = []
     @Published private(set) var selected: Pairing?
     @Published private(set) var connection: Connection = .idle

@@ -6,6 +6,7 @@ struct NodeWeareApp: App {
     @StateObject private var workspace = Workspace()
     @Environment(\.scenePhase) private var phase
     @AppStorage("nw.appearance") private var appearanceRaw = AppAppearance.system.rawValue
+    @AppStorage("nw.language") private var languageRaw = AppLanguage.cn.rawValue
     @AppStorage("nw.splash") private var splashEnabled = true
 
     @State private var showSplash = false
@@ -17,6 +18,10 @@ struct NodeWeareApp: App {
 
     private var resolvedAppearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system
+    }
+
+    private var resolvedLanguage: AppLanguage {
+        AppLanguage(rawValue: languageRaw) ?? .cn
     }
 
     private var skipSplashForTests: Bool {
@@ -52,6 +57,7 @@ struct NodeWeareApp: App {
             }
             .tint(Color(red: 0.106, green: 0.306, blue: 0.847))
             .preferredColorScheme(resolvedAppearance.colorScheme)
+            .environment(\.appLanguage, resolvedLanguage)
             .onAppear {
                 guard !didEvaluateColdLaunch else { return }
                 didEvaluateColdLaunch = true

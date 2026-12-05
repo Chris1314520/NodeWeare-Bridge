@@ -4,6 +4,7 @@ import SwiftUI
 struct MeView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @AppStorage("nw.nickname") private var nickname = "Chris"
     @AppStorage("nw.appearance") private var appearanceRaw = AppAppearance.system.rawValue
 
@@ -36,24 +37,26 @@ struct MeView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
-        .trackVerticalScrollDepth()
-        .background(palette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .alert("修改本机昵称", isPresented: $editingName) {
-            TextField("输入昵称", text: $draftName)
-            Button("保存") {
+        .alert(lang.t("修改本机昵称", jp: "ニックネームを変更", en: "Edit Display Name"), isPresented: $editingName) {
+            TextField(lang.t("输入昵称", jp: "ニックネームを入力", en: "Enter name"), text: $draftName)
+            Button(lang.t("保存", jp: "保存", en: "Save")) {
                 let cleaned = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleaned.isEmpty { nickname = String(cleaned.prefix(24)) }
             }
-            Button("取消", role: .cancel) {}
+            Button(lang.t("取消", jp: "キャンセル", en: "Cancel"), role: .cancel) {}
         } message: {
-            Text("仅保存在本台 iPhone，用于聊天头像与个人主页展示。")
+            Text(lang.t(
+                "仅保存在本台 iPhone，用于聊天头像与个人主页展示。",
+                jp: "この iPhone にのみ保存され、チャットアイコンとマイページに表示されます。",
+                en: "Saved locally on this iPhone for your chat avatar and profile header."
+            ))
         }
     }
 
     private func headerBar(palette: AppPalette) -> some View {
         HStack {
-            Text("我")
+            Text(lang.t("我", jp: "マイ", en: "Me"))
                 .font(.largeTitle.bold())
                 .tracking(-0.4)
                 .foregroundStyle(palette.ink)
@@ -63,7 +66,8 @@ struct MeView: View {
     }
 
     private func profileHeroCard(palette: AppPalette) -> some View {
-        ElevatedCard(padding: 20) {
+        let hostDisplay = workspace.hostName.isEmpty ? (workspace.selected?.label ?? "") : workspace.hostName
+        return ElevatedCard(padding: 20) {
             HStack(spacing: 16) {
                 InteractiveSpinningLogoMark(size: 62, showFrame: true, accessibilityID: "me-interactive-logo")
 
@@ -83,10 +87,12 @@ struct MeView: View {
                                 .background(palette.surfaceMuted, in: Circle())
                         }
                         .buttonStyle(SpringPressButtonStyle(scale: 0.88))
-                        .accessibilityLabel("修改昵称")
+                        .accessibilityLabel(lang.t("修改昵称", jp: "ニックネームを変更", en: "Edit Name"))
                     }
 
-                    Text(workspace.selected == nil ? "未配对桌面主机" : "当前主机：\(workspace.hostName.isEmpty ? (workspace.selected?.label ?? "") : workspace.hostName)")
+                    Text(workspace.selected == nil
+                        ? lang.t("未配对桌面主机", jp: "デスクトップ未ペアリング", en: "No Desktop Paired")
+                        : lang.t("当前主机：\(hostDisplay)", jp: "接続先：\(hostDisplay)", en: "Host: \(hostDisplay)"))
                         .font(.subheadline)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -94,7 +100,7 @@ struct MeView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.caption2)
-                        Text("AES-256-GCM 零知识加密")
+                        Text(lang.t("AES-256-GCM 零知识加密", jp: "AES-256-GCM ゼロ知識暗号化", en: "AES-256-GCM Zero-Knowledge"))
                             .font(.caption.weight(.medium))
                     }
                     .foregroundStyle(palette.accent)
@@ -107,7 +113,7 @@ struct MeView: View {
     private func telemetryStrip(palette: AppPalette) -> some View {
         HStack(spacing: 10) {
             metricTile(
-                title: "已配对电脑",
+                title: lang.t("已配对电脑", jp: "接続 PC", en: "Computers"),
                 value: "\(workspace.pairings.count)",
                 icon: "desktopcomputer",
                 tint: palette.accent,
@@ -115,7 +121,7 @@ struct MeView: View {
             ) { onJumpTab(.devices) }
 
             metricTile(
-                title: "共享 Agent",
+                title: lang.t("共享 Agent", jp: "共有 Agent", en: "Agents"),
                 value: "\(workspace.agents.count)",
                 icon: "bubble.left.and.bubble.right.fill",
                 tint: palette.online,
@@ -123,14 +129,13 @@ struct MeView: View {
             ) { onJumpTab(.agents) }
 
             metricTile(
-                title: "待审红线",
+                title: lang.t("待审红线", jp: "承認待ち", en: "Approvals"),
                 value: "\(pendingCount)",
                 icon: "exclamationmark.shield.fill",
                 tint: pendingCount > 0 ? palette.redline : palette.inkSecondary,
                 palette: palette
             ) { onJumpTab(.activity) }
         }
-        .curvedScrollDepthBlur()
     }
 
     private func metricTile(
@@ -171,14 +176,17 @@ struct MeView: View {
     }
 
     private func quickActionsCard(palette: AppPalette) -> some View {
-        let nextThemeTitle = palette.isDark ? "切换为白天模式" : "切换为黑夜模式"
-        return ElevatedCard(padding: 0, scrollDepthBlur: false) {
+        let nextThemeTitle = palette.isDark
+            ? lang.t("切换为白天模式", jp: "ライトモードに切替", en: "Switch to Light Mode")
+            : lang.t("切换为黑夜模式", jp: "ダークモードに切替", en: "Switch to Dark Mode")
+
+        return ElevatedCard(padding: 0) {
             VStack(spacing: 0) {
                 actionRow(
                     icon: "qrcode.viewfinder",
                     iconBg: palette.accent,
-                    title: "扫一扫配对新电脑",
-                    trailing: "即时加密",
+                    title: lang.t("扫一扫配对新电脑", jp: "QR で新しい PC をペアリング", en: "Scan QR to Pair Computer"),
+                    trailing: lang.t("即时加密", jp: "即時暗号化", en: "Instant E2EE"),
                     palette: palette
                 ) { onOpenPair() }
 
@@ -188,7 +196,9 @@ struct MeView: View {
                     icon: palette.isDark ? "sun.max.fill" : "moon.stars.fill",
                     iconBg: Color(red: 0.44, green: 0.36, blue: 0.92),
                     title: nextThemeTitle,
-                    trailing: palette.isDark ? "深色" : "浅色",
+                    trailing: palette.isDark
+                        ? lang.t("深色", jp: "ダーク", en: "Dark")
+                        : lang.t("浅色", jp: "ライト", en: "Light"),
                     palette: palette
                 ) {
                     withAnimation(.easeInOut(duration: 0.25)) {
@@ -201,8 +211,8 @@ struct MeView: View {
                 actionRow(
                     icon: "message.fill",
                     iconBg: palette.online,
-                    title: "本次运行消息数",
-                    trailing: "\(totalMessages) 条",
+                    title: lang.t("本次运行消息数", jp: "セッション内メッセージ", en: "Session Messages"),
+                    trailing: lang.t("\(totalMessages) 条", jp: "\(totalMessages) 件", en: "\(totalMessages)"),
                     palette: palette
                 ) { onJumpTab(.agents) }
 
@@ -211,7 +221,7 @@ struct MeView: View {
                 actionRow(
                     icon: "gearshape.fill",
                     iconBg: Color.gray,
-                    title: "外观与系统设置",
+                    title: lang.t("外观与系统设置", jp: "外観・言語と設定", en: "Appearance & Settings"),
                     trailing: nil,
                     palette: palette
                 ) { onJumpTab(.settings) }
@@ -256,29 +266,34 @@ struct MeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SpringPressButtonStyle(scale: 0.98))
-        .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
     }
 
     private func securityPassportCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("设备安全凭证", systemImage: "checkmark.seal.fill")
+                    Label(lang.t("设备安全凭证", jp: "デバイス認証情報", en: "Device Security Credentials"), systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(palette.ink)
                     Spacer()
-                    Text(workspace.awayMode ? "离席拦截中" : "常规模式")
+                    Text(workspace.awayMode
+                        ? lang.t("离席拦截中", jp: "離席ブロック中", en: "Away Guard On")
+                        : lang.t("常规模式", jp: "通常モード", en: "Standard"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(workspace.awayMode ? palette.redline : palette.online)
                 }
 
                 if let pair = workspace.selected {
-                    Text("指纹：\(pair.fingerprint)")
+                    Text(lang.t("指纹：\(pair.fingerprint)", jp: "指紋：\(pair.fingerprint)", en: "Fingerprint: \(pair.fingerprint)"))
                         .font(.caption.monospaced())
                         .foregroundStyle(palette.inkSecondary)
                         .textSelection(.enabled)
                 } else {
-                    Text("尚未保存设备密钥。配对后密钥仅存储在本机系统钥匙串中，绝不上传云端。")
+                    Text(lang.t(
+                        "尚未保存设备密钥。配对后密钥仅存储在本机系统钥匙串中，绝不上传云端。",
+                        jp: "デバイス鍵はまだ保存されていません。ペアリング後の鍵はこの端末のキーチェーンにのみ保存されます。",
+                        en: "No device key saved yet. Pairing keys stay strictly inside this iPhone's Keychain."
+                    ))
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }

@@ -5,13 +5,19 @@ private enum AgentFilterMode: String, CaseIterable, Identifiable {
     case active
 
     var id: String { rawValue }
-    var title: String { self == .all ? "全部会话" : "回复中" }
+    func title(for lang: AppLanguage) -> String {
+        switch self {
+        case .all: return lang.t("全部会话", jp: "すべて", en: "All Chats")
+        case .active: return lang.t("回复中", jp: "応答中", en: "Active")
+        }
+    }
 }
 
 /// QQ / WeChat style Agent chat conversation list.
 struct AgentsView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @Binding var path: [SharedAgent]
     let onGoToDevices: () -> Void
 
@@ -41,7 +47,7 @@ struct AgentsView: View {
                     LiquidGlassSegmentedControl(
                         options: AgentFilterMode.allCases,
                         selection: $filterMode,
-                        title: { $0.title }
+                        title: { $0.title(for: lang) }
                     )
                 }
 
@@ -51,7 +57,11 @@ struct AgentsView: View {
                     chatListCard(palette: palette)
                 }
 
-                Text("仅展示电脑端主动共享的纯文本 Agent，本机命令行与文件系统仍由桌面端红线保护。")
+                Text(lang.t(
+                    "仅展示电脑端主动共享的纯文本 Agent，本机命令行与文件系统仍由桌面端红线保护。",
+                    jp: "PC 側で共有を許可したテキスト Agent のみ表示されます。シェルやファイル操作はデスクトップの安全ルールで保護されます。",
+                    en: "Only text-only agents shared from your desktop appear here. Shell and filesystem access remain protected on your PC."
+                ))
                     .font(.caption)
                     .foregroundStyle(palette.inkTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,8 +71,6 @@ struct AgentsView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
-        .trackVerticalScrollDepth()
-        .background(palette.canvas.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .refreshable { workspace.refresh() }
         .toolbar(.hidden, for: .navigationBar)
@@ -85,7 +93,9 @@ struct AgentsView: View {
                             .background(palette.accentSoft, in: Capsule())
                     }
                 }
-                Text(workspace.hostName.isEmpty ? (workspace.selected?.label ?? "尚未连接电脑") : workspace.hostName)
+                Text(workspace.hostName.isEmpty
+                    ? (workspace.selected?.label ?? lang.t("尚未连接电脑", jp: "PC 未接続", en: "No computer connected"))
+                    : workspace.hostName)
                     .font(.footnote)
                     .foregroundStyle(palette.inkSecondary)
                     .lineLimit(1)
@@ -100,7 +110,7 @@ struct AgentsView: View {
             Image(systemName: "magnifyingglass")
                 .font(.subheadline)
                 .foregroundStyle(palette.inkTertiary)
-            TextField("搜索 Agent、模型或聊天内容", text: $query)
+            TextField(lang.t("搜索 Agent、模型或聊天内容", jp: "Agent・モデル・履歴を検索", en: "Search agents, models, or messages"), text: $query)
                 .font(.subheadline)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -168,7 +178,7 @@ struct AgentsView: View {
                                             .font(.caption.monospacedDigit())
                                             .foregroundStyle(palette.inkTertiary)
                                     } else {
-                                        Text("在线")
+                                        Text(lang.t("在线", jp: "オンライン", en: "Online"))
                                             .font(.caption)
                                             .foregroundStyle(palette.online)
                                     }
@@ -176,17 +186,22 @@ struct AgentsView: View {
 
                                 HStack(alignment: .center, spacing: 8) {
                                     if isStreaming {
-                                        Text("正在输入回复...")
+                                        Text(lang.t("正在输入回复...", jp: "返信を入力中...", en: "Typing reply..."))
                                             .font(.subheadline)
                                             .foregroundStyle(palette.accent)
                                             .lineLimit(1)
                                     } else if let preview = lastLine?.text, !preview.isEmpty {
-                                        Text((lastLine?.isUser == true ? "你: " : "") + preview.replacingOccurrences(of: "\n", with: " "))
+                                        let prefix = lastLine?.isUser == true ? lang.t("你: ", jp: "あなた: ", en: "You: ") : ""
+                                        Text(prefix + preview.replacingOccurrences(of: "\n", with: " "))
                                             .font(.subheadline)
                                             .foregroundStyle(palette.inkSecondary)
                                             .lineLimit(1)
                                     } else {
-                                        Text("点击开始加密聊天 · \(agent.model ?? agent.provider)")
+                                        Text(lang.t(
+                                            "点击开始加密聊天 · \(agent.model ?? agent.provider)",
+                                            jp: "タップして暗号化チャット · \(agent.model ?? agent.provider)",
+                                            en: "Tap to start E2EE chat · \(agent.model ?? agent.provider)"
+                                        ))
                                             .font(.subheadline)
                                             .foregroundStyle(palette.inkSecondary)
                                             .lineLimit(1)
@@ -197,7 +212,7 @@ struct AgentsView: View {
                                     if isStreaming {
                                         ProgressView()
                                             .controlSize(.small)
-                                            .accessibilityLabel("正在回复")
+                                            .accessibilityLabel(lang.t("正在回复", jp: "応答中", en: "Replying"))
                                     } else if !thread.isEmpty {
                                         Text("\(thread.count)")
                                             .font(.caption2.bold().monospacedDigit())
@@ -252,7 +267,7 @@ struct AgentsView: View {
                     Button {
                         onGoToDevices()
                     } label: {
-                        Label("前往设备页添加电脑", systemImage: "desktopcomputer")
+                        Label(lang.t("前往设备页添加电脑", jp: "デバイスから PC を追加", en: "Go to Devices to Pair"), systemImage: "desktopcomputer")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 20)
@@ -267,17 +282,41 @@ struct AgentsView: View {
     }
 
     private var emptyHeadline: String {
-        if workspace.selected == nil { return "还没有可聊天的 Agent" }
-        if workspace.connection != .online { return "等待桌面端上线" }
-        if !query.isEmpty { return "没有找到匹配的会话" }
-        return filterMode == .active ? "暂无正在回复的 Agent" : "桌面端尚未共享 Agent"
+        if workspace.selected == nil { return lang.t("还没有可聊天的 Agent", jp: "チャット可能な Agent はまだありません", en: "No Agents Available Yet") }
+        if workspace.connection != .online { return lang.t("等待桌面端上线", jp: "デスクトップのオンライン待機中", en: "Waiting for Desktop") }
+        if !query.isEmpty { return lang.t("没有找到匹配的会话", jp: "一致するチャットがありません", en: "No Matching Chats") }
+        return filterMode == .active
+            ? lang.t("暂无正在回复的 Agent", jp: "現在応答中の Agent はありません", en: "No Active Replies")
+            : lang.t("桌面端尚未共享 Agent", jp: "デスクトップ側で共有中の Agent はありません", en: "No Shared Agents on Desktop")
     }
 
     private var emptySubtitle: String {
-        if workspace.selected == nil { return "先在「设备」页扫码配对你的电脑，共享的 Agent 会自动出现在这里。" }
-        if workspace.connection != .online { return "正在尝试恢复端到端加密通道，也可以下拉刷新重连。" }
-        if !query.isEmpty { return "试试换一个关键词搜索 Agent 名称或模型。" }
-        return "在电脑端开启共享开关后，这里会立刻同步出现。"
+        if workspace.selected == nil {
+            return lang.t(
+                "先在「设备」页扫码配对你的电脑，共享的 Agent 会自动出现在这里。",
+                jp: "まず「デバイス」タブで PC とペアリングすると、共有 Agent が自動で表示されます。",
+                en: "Pair your computer in the Devices tab first and shared agents will appear here automatically."
+            )
+        }
+        if workspace.connection != .online {
+            return lang.t(
+                "正在尝试恢复端到端加密通道，也可以下拉刷新重连。",
+                jp: "E2EE 暗号化チャネルを再接続中です。下に引っ張って再試行できます。",
+                en: "Re-establishing the encrypted tunnel. Pull down to refresh."
+            )
+        }
+        if !query.isEmpty {
+            return lang.t(
+                "试试换一个关键词搜索 Agent 名称或模型。",
+                jp: "別のキーワードで Agent 名やモデルを検索してみてください。",
+                en: "Try a different keyword for the agent name or model."
+            )
+        }
+        return lang.t(
+            "在电脑端开启共享开关后，这里会立刻同步出现。",
+            jp: "PC 側で共有スイッチをオンにすると、ここにすぐ同期されます。",
+            en: "Enable sharing on your desktop and agents will sync here instantly."
+        )
     }
 
     private func providerLabel(_ provider: String) -> String {

@@ -45,139 +45,7 @@ struct SpringPressButtonStyle: ButtonStyle {
     }
 }
 
-/// Live vertical scroll telemetry shared by `.trackVerticalScrollDepth()` down to every control inside a ScrollView.
-struct VerticalScrollDepth: Equatable, Sendable {
-    /// Normalized continuous pull/scroll intensity (0 at rest, smoothly 0 -> 1 pixel-by-pixel as user pulls/scrolls).
-    var intensity: CGFloat = 0
-    /// Direction of travel: -1 pulling down / toward top, +1 scrolling down, 0 resting.
-    var direction: CGFloat = 0
-}
-
-private struct VerticalScrollDepthKey: EnvironmentKey {
-    static let defaultValue = VerticalScrollDepth()
-}
-
-extension EnvironmentValues {
-    var verticalScrollDepth: VerticalScrollDepth {
-        get { self[VerticalScrollDepthKey.self] }
-        set { self[VerticalScrollDepthKey.self] = newValue }
-    }
-}
-
-/// Tracks real vertical scroll displacement (0 at rest, continuous pixel-by-pixel pull distance while dragging)
-/// and smoothly springs back to crisp clarity when the scroll view settles to `.idle`.
-private struct VerticalScrollDepthTrackModifier: ViewModifier {
-    @State private var depth = VerticalScrollDepth()
-    @State private var anchorOffsetY: CGFloat = 0
-    @State private var currentOffsetY: CGFloat = 0
-    @State private var isScrolling = false
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollPhaseChange { _, newPhase in
-                    switch newPhase {
-                    case .interacting, .tracking:
-                        if !isScrolling {
-                            anchorOffsetY = currentOffsetY
-                        }
-                        isScrolling = true
-                    case .decelerating, .animating:
-                        isScrolling = true
-                    case .idle:
-                        isScrolling = false
-                        anchorOffsetY = currentOffsetY
-                        if depth.intensity > 0 {
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                                depth = VerticalScrollDepth(intensity: 0, direction: 0)
-                            }
-                        }
-                    @unknown default:
-                        isScrolling = false
-                    }
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.y + geo.contentInsets.top
-                } action: { _, newOffset in
-                    currentOffsetY = newOffset
-                    let delta = newOffset - anchorOffsetY
-                    // Overscroll past top always counts even before phase flips
-                    let pullDistance = isScrolling ? max(abs(delta), newOffset < 0 ? abs(newOffset) : 0) : (newOffset < -1 ? abs(newOffset) : 0)
-                    let rawIntensity = min(pullDistance / 110.0, 1.0)
-                    // 125-step quantization keeps 120Hz motion silky while avoiding sub-pixel state thrash
-                    let quantized = (rawIntensity * 125.0).rounded() / 125.0
-                    let dir: CGFloat = delta < -0.5 ? -1 : (delta > 0.5 ? 1 : depth.direction)
-                    if abs(quantized - depth.intensity) >= 0.008 || (quantized == 0 && depth.intensity != 0) {
-                        depth = VerticalScrollDepth(intensity: quantized, direction: quantized > 0 ? dir : 0)
-                    }
-                }
-                .environment(\.verticalScrollDepth, depth)
-        } else {
-            content
-        }
-    }
-}
-
-/// Continuous, high-granularity pull-distance Gaussian blur for vertical scrolling:
-/// - At rest (`intensity == 0`): 100% razor sharp (`blur = 0`, zero GPU blur overhead).
-/// - While pulling/scrolling: EVERY pixel of pull continuously modulates EVERY visible control's blur
-///   proportional to both live pull distance and continuous spatial distance from the focal zone.
-struct CurvedScrollDepthBlurModifier: ViewModifier {
-    @Environment(\.verticalScrollDepth) private var depth
-    var maxBlur: CGFloat = 10.5
-    var maxScaleDrop: CGFloat = 0.042
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            let activeIntensity = depth.intensity
-            let travelDirection = depth.direction
-
-            content.visualEffect { view, proxy in
-                guard activeIntensity > 0.004,
-                      let bounds = proxy.bounds(of: .scrollView),
-                      bounds.height > 1 else {
-                    return view
-                        .blur(radius: 0)
-                        .scaleEffect(1.0)
-                        .opacity(1.0)
-                }
-
-                let h = bounds.height
-                let frame = proxy.frame(in: .scrollView)
-                // Focal band shifts subtly with travel direction so controls progressively further away blur smoothly
-                let focusY = travelDirection < 0 ? (h * 0.34) : (h * 0.46)
-                let normDist = min(abs(frame.midY - focusY) / max(h * 0.52, 1), 1.35)
-                let spatialCurve = CGFloat(pow(Double(normDist), 1.35))
-                // Gentle ambient response (14%) + smooth distance gradient (86%) -> zero cliff, every control breathes with pull distance
-                let combined = min(activeIntensity * (0.14 + 0.86 * spatialCurve), 1.0)
-
-                return view
-                    .blur(radius: combined * maxBlur)
-                    .scaleEffect(1.0 - min(activeIntensity * spatialCurve, 1.0) * maxScaleDrop)
-                    .opacity(1.0 - Double(min(activeIntensity * spatialCurve, 1.0)) * 0.16)
-            }
-        } else {
-            content.scrollTransition(.interactive, axis: .vertical) { view, phase in
-                let d = abs(phase.value)
-                let curved = CGFloat(pow(Double(min(d, 1.0)), 1.75))
-                return view
-                    .blur(radius: curved * maxBlur * 0.85)
-                    .scaleEffect(1.0 - curved * maxScaleDrop)
-                    .opacity(1.0 - Double(curved) * 0.16)
-            }
-        }
-    }
-}
-
 extension View {
-    func trackVerticalScrollDepth() -> some View {
-        modifier(VerticalScrollDepthTrackModifier())
-    }
-
-    func curvedScrollDepthBlur(maxBlur: CGFloat = 10.5, maxScaleDrop: CGFloat = 0.042) -> some View {
-        modifier(CurvedScrollDepthBlurModifier(maxBlur: maxBlur, maxScaleDrop: maxScaleDrop))
-    }
-
     /// T3 Code ControlPill circular glass button styling (native iOS 26 .glassEffect on iOS 26+, tactile card fallback on 17-18).
     @ViewBuilder
     func glassCircleControl(palette: AppPalette) -> some View {
@@ -209,17 +77,16 @@ extension View {
     }
 }
 
-/// T3 Code inspired elevated grouped card with crisp hairline and automatic curved vertical-scroll depth blur.
+/// T3 Code inspired elevated grouped card with crisp hairline.
 struct ElevatedCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     var padding: CGFloat = 16
     var cornerRadius: CGFloat = AppMetrics.cardRadius
-    var scrollDepthBlur: Bool = true
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         let palette = AppPalette(scheme: scheme)
-        let card = content()
+        content()
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -231,11 +98,6 @@ struct ElevatedCard<Content: View>: View {
                     )
                     .shadow(color: palette.cardShadow, radius: 12, y: 4)
             )
-        if scrollDepthBlur {
-            card.curvedScrollDepthBlur()
-        } else {
-            card
-        }
     }
 }
 

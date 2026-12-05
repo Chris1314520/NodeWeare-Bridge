@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Final tab ("设置"): Day/Night theme switcher, Liquid Glass toggles, splash preview & vault management.
+/// Final tab ("设置"): Day/Night theme switcher, CN/JP/EN language switcher, Liquid Glass toggles & vault management.
 struct SettingsView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
 
     @AppStorage("nw.appearance") private var appearanceRaw = AppAppearance.system.rawValue
+    @AppStorage("nw.language") private var languageRaw = AppLanguage.cn.rawValue
     @AppStorage("nw.haptics") private var hapticsEnabled = true
     @AppStorage("nw.splash") private var splashEnabled = true
 
@@ -20,6 +22,13 @@ struct SettingsView: View {
         )
     }
 
+    private var languageBinding: Binding<AppLanguage> {
+        Binding(
+            get: { AppLanguage(rawValue: languageRaw) ?? .cn },
+            set: { languageRaw = $0.rawValue }
+        )
+    }
+
     var body: some View {
         let palette = AppPalette(scheme: scheme)
 
@@ -27,11 +36,11 @@ struct SettingsView: View {
             VStack(spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("设置")
+                        Text(lang.t("设置", jp: "設定", en: "Settings"))
                             .font(.largeTitle.bold())
                             .tracking(-0.4)
                             .foregroundStyle(palette.ink)
-                        Text("外观主题、触感交互与安全偏好")
+                        Text(lang.t("外观主题、语言切换与触感交互偏好", jp: "外観テーマ・言語切替・触覚フィードバック設定", en: "Appearance, language & tactile preferences"))
                             .font(.footnote)
                             .foregroundStyle(palette.inkSecondary)
                     }
@@ -39,6 +48,7 @@ struct SettingsView: View {
                 }
 
                 appearanceCard(palette: palette)
+                languageCard(palette: palette)
                 motionAndHapticsCard(palette: palette)
                 connectionAndVaultCard(palette: palette)
                 aboutCard(palette: palette)
@@ -47,37 +57,72 @@ struct SettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
-        .trackVerticalScrollDepth()
-        .background(palette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog("清空所有已保存电脑？", isPresented: $confirmClearAll, titleVisibility: .visible) {
-            Button("清空全部配对", role: .destructive) {
+        .confirmationDialog(
+            lang.t("清空所有已保存电脑？", jp: "保存済みの PC をすべて削除しますか？", en: "Clear All Saved Computers?"),
+            isPresented: $confirmClearAll,
+            titleVisibility: .visible
+        ) {
+            Button(lang.t("清空全部配对", jp: "すべて削除", en: "Clear All Pairings"), role: .destructive) {
                 for pair in workspace.pairings {
                     workspace.remove(pair)
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button(lang.t("取消", jp: "キャンセル", en: "Cancel"), role: .cancel) {}
         } message: {
-            Text("仅删除本台 iPhone 钥匙串内的配对记录，电脑端数据保持不变。")
+            Text(lang.t(
+                "仅删除本台 iPhone 钥匙串内的配对记录，电脑端数据保持不变。",
+                jp: "この iPhone のキーチェーンにあるペアリングのみ削除されます。PC 側のデータはそのまま残ります。",
+                en: "Removes only the pairings stored in this iPhone's Keychain. Desktop data remains untouched."
+            ))
         }
     }
 
     private func appearanceCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
-                Label("外观模式", systemImage: palette.isDark ? "moon.stars.fill" : "sun.max.fill")
+                Label(lang.t("外观模式", jp: "外観モード", en: "Appearance"), systemImage: palette.isDark ? "moon.stars.fill" : "sun.max.fill")
                     .font(.headline)
                     .foregroundStyle(palette.ink)
 
                 LiquidGlassSegmentedControl(
                     options: AppAppearance.allCases,
                     selection: appearanceBinding,
-                    title: { $0.title },
+                    title: { $0.title(for: lang) },
                     icon: { $0.icon },
                     accessibilityID: { "theme-\($0.rawValue)" }
                 )
 
-                Text("支持白天温润纸白与黑夜深邃炭黑两套视觉，也可自动跟随系统切换。")
+                Text(lang.t(
+                    "支持白天温润纸白与黑夜深邃炭黑两套视觉，也可自动跟随系统切换。",
+                    jp: "ライト（磁器ホワイト）とダーク（ディープ OLED）の2テーマに対応。システム設定に自動追従もできます。",
+                    en: "Switch between warm porcelain Light and true OLED Dark, or follow your iPhone system setting."
+                ))
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+        }
+    }
+
+    private func languageCard(palette: AppPalette) -> some View {
+        ElevatedCard(padding: 18) {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(lang.t("显示语言", jp: "表示言語", en: "Language"), systemImage: "globe")
+                    .font(.headline)
+                    .foregroundStyle(palette.ink)
+
+                LiquidGlassSegmentedControl(
+                    options: AppLanguage.allCases,
+                    selection: languageBinding,
+                    title: { $0.shortTitle },
+                    accessibilityID: { $0.accessibilityID }
+                )
+
+                Text(lang.t(
+                    "即时切换中文、日本語与 English，无需重启应用。",
+                    jp: "中文・日本語・English をアプリ再起動なしで即座に切り替えられます。",
+                    en: "Switch instantaneously between Chinese, Japanese, and English without restarting."
+                ))
                     .font(.caption)
                     .foregroundStyle(palette.inkSecondary)
             }
@@ -85,43 +130,41 @@ struct SettingsView: View {
     }
 
     private func motionAndHapticsCard(palette: AppPalette) -> some View {
-        ElevatedCard(padding: 0, scrollDepthBlur: false) {
+        ElevatedCard(padding: 0) {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     iconBadge("hand.tap.fill", color: palette.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("触觉微回弹反馈")
+                        Text(lang.t("触觉微回弹反馈", jp: "触覚マイクロバウンス", en: "Tactile Haptics"))
                             .font(.body.weight(.medium))
                             .foregroundStyle(palette.ink)
-                        Text("滑动液态玻璃滑块与点击控件时的震动触感")
+                        Text(lang.t("滑动液态玻璃滑块与点击控件时的震动触感", jp: "リキッドグラス操作やタップ時の触覚フィードバック", en: "Haptic feedback when scrubbing Liquid Glass & tapping controls"))
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                     }
                     Spacer(minLength: 8)
-                    LiquidGlassToggle(isOn: $hapticsEnabled, accessibilityLabelText: "触觉微回弹反馈")
+                    LiquidGlassToggle(isOn: $hapticsEnabled, accessibilityLabelText: lang.t("触觉微回弹反馈", jp: "触覚マイクロバウンス", en: "Tactile Haptics"))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
 
                 Divider().overlay(palette.hairline).padding(.leading, 62)
 
                 HStack(spacing: 12) {
                     iconBadge("sparkles", color: Color(red: 0.45, green: 0.34, blue: 0.92))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("启动曲线旋转开屏")
+                        Text(lang.t("启动曲线旋转开屏", jp: "起動スピン・スプラッシュ", en: "Launch Spin Splash"))
                             .font(.body.weight(.medium))
                             .foregroundStyle(palette.ink)
-                        Text("打开 App 时展示 Logo 变速旋转与高斯渐变入场")
+                        Text(lang.t("每次打开 App 时展示 Logo 变速旋转与高斯渐变入场", jp: "アプリを開くたびにロゴ回転とガウスぼかし遷移を再生", en: "Play curved triangle spin & Gaussian blur handoff on every open"))
                             .font(.caption)
                             .foregroundStyle(palette.inkSecondary)
                     }
                     Spacer(minLength: 8)
-                    LiquidGlassToggle(isOn: $splashEnabled, accessibilityLabelText: "启动曲线旋转开屏")
+                    LiquidGlassToggle(isOn: $splashEnabled, accessibilityLabelText: lang.t("启动曲线旋转开屏", jp: "起動スピン・スプラッシュ", en: "Launch Spin Splash"))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
 
                 Divider().overlay(palette.hairline).padding(.leading, 62)
 
@@ -130,7 +173,7 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         iconBadge("play.fill", color: palette.online)
-                        Text("立即预览开屏动画")
+                        Text(lang.t("立即预览开屏动画", jp: "スプラッシュを今すぐ再生", en: "Preview Launch Splash"))
                             .font(.body.weight(.medium))
                             .foregroundStyle(palette.ink)
                         Spacer()
@@ -144,7 +187,6 @@ struct SettingsView: View {
                 }
                 .buttonStyle(SpringPressButtonStyle(scale: 0.98))
                 .accessibilityIdentifier("replay-splash-button")
-                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
             }
         }
     }
@@ -157,11 +199,11 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         iconBadge("arrow.triangle.2.circlepath", color: palette.accent)
-                        Text("重新同步当前主机")
+                        Text(lang.t("重新同步当前主机", jp: "現在の PC を再同期", en: "Resync Active Host"))
                             .font(.body.weight(.medium))
                             .foregroundStyle(palette.ink)
                         Spacer()
-                        Text(workspace.connection.rawValue)
+                        Text(workspace.connection.label(for: lang))
                             .font(.subheadline)
                             .foregroundStyle(palette.inkSecondary)
                     }
@@ -180,11 +222,11 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         iconBadge("trash.fill", color: palette.redline)
-                        Text("清空全部本机配对")
+                        Text(lang.t("清空全部本机配对", jp: "保存済みペアリングを全削除", en: "Clear All Saved Pairings"))
                             .font(.body.weight(.medium))
                             .foregroundStyle(palette.redline)
                         Spacer()
-                        Text("\(workspace.pairings.count) 台")
+                        Text(lang.t("\(workspace.pairings.count) 台", jp: "\(workspace.pairings.count) 台", en: "\(workspace.pairings.count)"))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(palette.inkSecondary)
                     }
@@ -207,7 +249,7 @@ struct SettingsView: View {
                     Text("NodeWeare Companion")
                         .font(.headline)
                         .foregroundStyle(palette.ink)
-                    Text("v2.2.0 · 纯原生 SwiftUI · MIT 开源")
+                    Text(lang.t("v2.2.0 · 纯原生 SwiftUI · MIT 开源", jp: "v2.2.0 · ネイティブ SwiftUI · MIT", en: "v2.2.0 · Native SwiftUI · MIT"))
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }

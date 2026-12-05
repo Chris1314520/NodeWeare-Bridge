@@ -117,7 +117,7 @@ final class ReviewScreensTests: XCTestCase {
         usleep(300_000)
         capture("09-activity", in: app)
 
-        // 8. Dark mode check across Settings & Me
+        // 8. Dark mode + CN/JP/EN live language switcher check
         tabSettings.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["外观模式"], timeout: 8))
         let darkButton = resolveButton(id: "theme-dark", title: "黑夜", in: app)
@@ -125,6 +125,26 @@ final class ReviewScreensTests: XCTestCase {
         darkButton.tap()
         sleep(1)
         capture("10-settings-dark", in: app)
+
+        // Verify instant CN -> JP -> EN -> CN switching
+        let jpButton = resolveButton(id: "lang-jp", title: "日本語", in: app)
+        XCTAssertTrue(waitForHittable(jpButton, timeout: 6), "Japanese language segment not found")
+        jpButton.tap()
+        XCTAssertTrue(waitForHittable(app.staticTexts["表示言語"], timeout: 6), "Japanese localization did not apply")
+        usleep(300_000)
+        capture("10b-settings-jp", in: app)
+
+        let enButton = resolveButton(id: "lang-en", title: "EN", in: app)
+        XCTAssertTrue(waitForHittable(enButton, timeout: 6), "English language segment not found")
+        enButton.tap()
+        XCTAssertTrue(waitForHittable(app.staticTexts["Language"], timeout: 6), "English localization did not apply")
+        usleep(300_000)
+        capture("10c-settings-en", in: app)
+
+        let cnButton = resolveButton(id: "lang-cn", title: "中文", in: app)
+        XCTAssertTrue(waitForHittable(cnButton, timeout: 6), "Chinese language segment not found")
+        cnButton.tap()
+        XCTAssertTrue(waitForHittable(app.staticTexts["显示语言"], timeout: 6), "Chinese localization restore failed")
 
         tabMe.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["设备安全凭证"], timeout: 8))
@@ -134,6 +154,9 @@ final class ReviewScreensTests: XCTestCase {
         // 9. Preview bare-triangle 120° curved spin + rack-focus Gaussian blur handoff
         tabSettings.tap()
         let replayBtn = app.buttons["replay-splash-button"].firstMatch
+        if !replayBtn.isHittable {
+            app.swipeUp()
+        }
         XCTAssertTrue(waitForHittable(replayBtn, timeout: 8))
         replayBtn.tap()
         usleep(440_000)

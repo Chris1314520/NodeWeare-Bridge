@@ -8,6 +8,7 @@ struct PairView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appLanguage) private var lang
     @State private var input = ""
     @State private var parsed: Pairing?
     @State private var scanning = false
@@ -21,7 +22,7 @@ struct PairView: View {
                 VStack(spacing: 16) {
                     ElevatedCard(padding: 18) {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("从自己的电脑获取配对码")
+                            Text(lang.t("从自己的电脑获取配对码", jp: "PC からペアリングコードを取得", en: "Get Pairing Code from Your Computer"))
                                 .font(.headline)
                                 .foregroundStyle(palette.ink)
 
@@ -30,10 +31,10 @@ struct PairView: View {
                                     Task {
                                         let allowed = await AVCaptureDevice.requestAccess(for: .video)
                                         if allowed && DataScannerViewController.isAvailable { scanning = true }
-                                        else { issue = "无法使用相机，可以复制电脑的配对链接后粘贴。" }
+                                        else { issue = lang.t("无法使用相机，可以复制电脑的配对链接后粘贴。", jp: "カメラを利用できません。PC からペアリングリンクを貼り付けてください。", en: "Camera unavailable. Copy and paste the pairing link from your computer.") }
                                     }
                                 } label: {
-                                    Label("扫描电脑二维码", systemImage: "qrcode.viewfinder")
+                                    Label(lang.t("扫描电脑二维码", jp: "PC の QR コードをスキャン", en: "Scan Computer QR Code"), systemImage: "qrcode.viewfinder")
                                         .font(.headline)
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -42,7 +43,7 @@ struct PairView: View {
                                 .buttonStyle(SpringPressButtonStyle(scale: 0.97))
                             }
 
-                            SecureField("粘贴配对链接", text: $input)
+                            SecureField(lang.t("粘贴配对链接", jp: "ペアリングリンクを貼り付け", en: "Paste pairing link"), text: $input)
                                 .accessibilityIdentifier("pair-link")
                                 .textContentType(.none)
                                 .autocorrectionDisabled()
@@ -65,7 +66,7 @@ struct PairView: View {
                             Button {
                                 validate(input)
                             } label: {
-                                Text("验证链接")
+                                Text(lang.t("验证链接", jp: "リンクを検証", en: "Verify Link"))
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(input.isEmpty ? palette.inkTertiary : palette.accent)
                                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -80,7 +81,11 @@ struct PairView: View {
                                     .foregroundStyle(palette.redline)
                             }
 
-                            Text("配对二维码包含端到端加密密钥，请勿截图分享，仅连接你信任的电脑。")
+                            Text(lang.t(
+                                "配对二维码包含端到端加密密钥，请勿截图分享，仅连接你信任的电脑。",
+                                jp: "QR コードには E2EE 暗号鍵が含まれます。共有せず信頼できる PC にのみ接続してください。",
+                                en: "The pairing QR contains your E2EE key. Never share screenshots; only pair computers you trust."
+                            ))
                                 .font(.caption)
                                 .foregroundStyle(palette.inkSecondary)
                         }
@@ -89,12 +94,12 @@ struct PairView: View {
                     if let pair = parsed {
                         ElevatedCard(padding: 18) {
                             VStack(alignment: .leading, spacing: 12) {
-                                Label("核对电脑上的指纹信息", systemImage: "checkmark.shield.fill")
+                                Label(lang.t("核对电脑上的指纹信息", jp: "PC 側のフィンガープリントを確認", en: "Verify Desktop Fingerprint"), systemImage: "checkmark.shield.fill")
                                     .font(.headline)
                                     .foregroundStyle(palette.online)
 
                                 HStack {
-                                    Text("主机")
+                                    Text(lang.t("主机", jp: "ホスト", en: "Host"))
                                         .font(.subheadline)
                                         .foregroundStyle(palette.inkSecondary)
                                     Spacer()
@@ -104,7 +109,7 @@ struct PairView: View {
                                 }
 
                                 HStack {
-                                    Text("指纹")
+                                    Text(lang.t("指纹", jp: "指紋", en: "Fingerprint"))
                                         .font(.subheadline)
                                         .foregroundStyle(palette.inkSecondary)
                                     Spacer()
@@ -117,7 +122,7 @@ struct PairView: View {
                                 }
 
                                 HStack {
-                                    Text("传输通道")
+                                    Text(lang.t("传输通道", jp: "通信経路", en: "Transport"))
                                         .font(.subheadline)
                                         .foregroundStyle(palette.inkSecondary)
                                     Spacer()
@@ -133,7 +138,7 @@ struct PairView: View {
                                         dismiss()
                                     }
                                 } label: {
-                                    Label("确认指纹并连接", systemImage: "lock.shield")
+                                    Label(lang.t("确认指纹并连接", jp: "指紋を確認して接続", en: "Confirm & Connect"), systemImage: "lock.shield")
                                         .font(.headline)
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -149,11 +154,11 @@ struct PairView: View {
                 .padding(16)
             }
             .background(palette.canvas.ignoresSafeArea())
-            .navigationTitle("添加电脑")
+            .navigationTitle(lang.t("添加电脑", jp: "PC を追加", en: "Add Computer"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(lang.t("取消", jp: "キャンセル", en: "Cancel")) { dismiss() }
                 }
             }
             .sheet(isPresented: $scanning) {
@@ -163,12 +168,12 @@ struct PairView: View {
                         validate(value)
                     }, onFailure: {
                         scanning = false
-                        issue = "扫描不可用，请粘贴配对链接。"
+                        issue = lang.t("扫描不可用，请粘贴配对链接。", jp: "スキャンを利用できません。リンクを貼り付けてください。", en: "Scanner unavailable. Please paste the pairing link.")
                     })
                     .ignoresSafeArea(edges: .bottom)
-                    .navigationTitle("扫描配对码")
+                    .navigationTitle(lang.t("扫描配对码", jp: "QR コードをスキャン", en: "Scan Pairing Code"))
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { scanning = false } } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(lang.t("取消", jp: "キャンセル", en: "Cancel")) { scanning = false } } }
                 }
             }
         }
