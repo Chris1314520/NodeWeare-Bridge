@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct SharedAgent: Codable, Identifiable, Equatable {
+struct SharedAgent: Codable, Identifiable, Equatable, Hashable {
     let id, handle, name, provider: String
     let model: String?
 }

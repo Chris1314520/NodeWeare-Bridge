@@ -7,48 +7,155 @@ import UIKit
 struct PairView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @State private var input = ""
     @State private var parsed: Pairing?
     @State private var scanning = false
     @State private var issue: String?
 
     var body: some View {
+        let palette = AppPalette(scheme: scheme)
+
         NavigationStack {
-            Form {
-                Section {
-                    if DataScannerViewController.isSupported {
-                        Button {
-                            Task {
-                                let allowed = await AVCaptureDevice.requestAccess(for: .video)
-                                if allowed && DataScannerViewController.isAvailable { scanning = true }
-                                else { issue = "无法使用相机，可以复制电脑的配对链接后粘贴。" }
+            ScrollView {
+                VStack(spacing: 16) {
+                    ElevatedCard(padding: 18) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("从自己的电脑获取配对码")
+                                .font(.headline)
+                                .foregroundStyle(palette.ink)
+
+                            if DataScannerViewController.isSupported {
+                                Button {
+                                    Task {
+                                        let allowed = await AVCaptureDevice.requestAccess(for: .video)
+                                        if allowed && DataScannerViewController.isAvailable { scanning = true }
+                                        else { issue = "无法使用相机，可以复制电脑的配对链接后粘贴。" }
+                                    }
+                                } label: {
+                                    Label("扫描电脑二维码", systemImage: "qrcode.viewfinder")
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity, minHeight: 48)
+                                        .background(palette.accent, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+                                }
+                                .buttonStyle(SpringPressButtonStyle(scale: 0.97))
                             }
-                        } label: { Label("扫描二维码", systemImage: "qrcode.viewfinder").frame(minHeight: 44) }
+
+                            SecureField("粘贴配对链接", text: $input)
+                                .accessibilityIdentifier("pair-link")
+                                .textContentType(.none)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 46)
+                                .background(
+                                    RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
+                                        .fill(palette.surfaceMuted)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous)
+                                                .strokeBorder(palette.hairline, lineWidth: 0.75)
+                                        )
+                                )
+                                .onChange(of: input) { _, _ in
+                                    parsed = nil
+                                    issue = nil
+                                }
+
+                            Button {
+                                validate(input)
+                            } label: {
+                                Text("验证链接")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(input.isEmpty ? palette.inkTertiary : palette.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(palette.accentSoft.opacity(input.isEmpty ? 0.45 : 1), in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+                            }
+                            .buttonStyle(SpringPressButtonStyle(scale: 0.97))
+                            .disabled(input.isEmpty)
+
+                            if let issue {
+                                Text(issue)
+                                    .font(.footnote)
+                                    .foregroundStyle(palette.redline)
+                            }
+
+                            Text("配对二维码包含端到端加密密钥，请勿截图分享，仅连接你信任的电脑。")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
                     }
-                    SecureField("粘贴配对链接", text: $input)
-                        .accessibilityIdentifier("pair-link")
-                        .textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .onChange(of: input) { _, _ in parsed = nil; issue = nil }
-                    Button("验证链接") { validate(input) }.disabled(input.isEmpty)
-                    if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
-                } header: { Text("从自己的电脑获取链接") }
-                footer: {
-                    Text("配对二维码包含密钥，请勿截图分享。只连接可信的局域网与中继。")
-                }
-                if let pair = parsed {
-                    Section("核对电脑上的信息") {
-                        LabeledContent("主机", value: pair.relay.host ?? "")
-                        LabeledContent("指纹") { Text(pair.fingerprint).font(.caption.monospaced()) }
-                        LabeledContent("连接", value: pair.relay.scheme == "wss" ? "TLS · E2EE" : "LAN · E2EE")
-                        Button {
-                            if workspace.add(pair) { input = ""; dismiss() }
-                        } label: { Label("确认指纹并连接", systemImage: "lock.shield").frame(minHeight: 44) }
+
+                    if let pair = parsed {
+                        ElevatedCard(padding: 18) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Label("核对电脑上的指纹信息", systemImage: "checkmark.shield.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(palette.online)
+
+                                HStack {
+                                    Text("主机")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkSecondary)
+                                    Spacer()
+                                    Text(pair.relay.host ?? "")
+                                        .font(.subheadline.monospaced())
+                                        .foregroundStyle(palette.ink)
+                                }
+
+                                HStack {
+                                    Text("指纹")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkSecondary)
+                                    Spacer()
+                                    Text(pair.fingerprint)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(palette.ink)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(palette.surfaceMuted, in: Capsule())
+                                }
+
+                                HStack {
+                                    Text("传输通道")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.inkSecondary)
+                                    Spacer()
+                                    Text(pair.relay.scheme == "wss" ? "TLS · E2EE" : "LAN · E2EE")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(palette.accent)
+                                }
+
+                                Button {
+                                    if workspace.add(pair) {
+                                        TactileHaptics.notification(.success)
+                                        input = ""
+                                        dismiss()
+                                    }
+                                } label: {
+                                    Label("确认指纹并连接", systemImage: "lock.shield")
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity, minHeight: 48)
+                                        .background(palette.accent, in: RoundedRectangle(cornerRadius: AppMetrics.controlRadius, style: .continuous))
+                                }
+                                .buttonStyle(SpringPressButtonStyle(scale: 0.97))
+                                .padding(.top, 4)
+                            }
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
+                .padding(16)
             }
+            .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("添加电脑")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
             .sheet(isPresented: $scanning) {
                 NavigationStack {
                     ScannerView(onCode: { value in
@@ -68,8 +175,10 @@ struct PairView: View {
     }
 
     private func validate(_ value: String) {
-        do { parsed = try Pairing.parse(value); issue = nil }
-        catch { parsed = nil; issue = error.localizedDescription }
+        withAnimation(AppMetrics.pillSpring) {
+            do { parsed = try Pairing.parse(value); issue = nil }
+            catch { parsed = nil; issue = error.localizedDescription }
+        }
     }
 }
 
