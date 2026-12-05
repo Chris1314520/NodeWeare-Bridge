@@ -115,7 +115,7 @@ struct DevicesView: View {
         ElevatedCard(padding: 22) {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
-                    NodeWeareLogoMark(size: 56, showFrame: true)
+                    InteractiveSpinningLogoMark(size: 56, showFrame: true, accessibilityID: "devices-interactive-logo")
                     VStack(alignment: .leading, spacing: 4) {
                         Text("连接你的电脑")
                             .font(.title3.bold())
@@ -154,14 +154,7 @@ struct DevicesView: View {
         ElevatedCard(padding: 18) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(palette.accentSoft)
-                        .frame(width: 46, height: 46)
-                        .overlay(
-                            Image(systemName: "desktopcomputer")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                        )
+                    InteractiveSpinningLogoMark(size: 46, showFrame: true, accessibilityID: "connected-interactive-logo")
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(workspace.hostName.isEmpty ? pair.label : workspace.hostName)

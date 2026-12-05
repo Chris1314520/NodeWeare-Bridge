@@ -64,7 +64,7 @@ struct MeView: View {
     private func profileHeroCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 20) {
             HStack(spacing: 16) {
-                NodeWeareLogoMark(size: 62, showFrame: true)
+                InteractiveSpinningLogoMark(size: 62, showFrame: true, accessibilityID: "me-interactive-logo")
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
@@ -171,7 +171,7 @@ struct MeView: View {
 
     private func quickActionsCard(palette: AppPalette) -> some View {
         let nextThemeTitle = palette.isDark ? "切换为白天模式" : "切换为黑夜模式"
-        return ElevatedCard(padding: 0) {
+        return ElevatedCard(padding: 0, scrollDepthBlur: false) {
             VStack(spacing: 0) {
                 actionRow(
                     icon: "qrcode.viewfinder",
@@ -255,6 +255,7 @@ struct MeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SpringPressButtonStyle(scale: 0.98))
+        .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
     }
 
     private func securityPassportCard(palette: AppPalette) -> some View {

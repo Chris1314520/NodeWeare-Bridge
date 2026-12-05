@@ -45,19 +45,54 @@ struct SpringPressButtonStyle: ButtonStyle {
     }
 }
 
-/// Curved dynamic Gaussian blur + depth scale applied as controls scroll further toward/away from viewport edges.
+/// Continuous, high-granularity distance-driven Gaussian blur for vertical scrolling.
+/// Uses SwiftUI's GPU-accelerated `.visualEffect` so EVERY pixel of pull/scroll smoothly
+/// modulates every visible control's blur & depth based on its continuous distance from focus,
+/// eliminating abrupt edge-threshold jumps.
 struct CurvedScrollDepthBlurModifier: ViewModifier {
-    var maxBlur: CGFloat = 9.0
-    var maxScaleDrop: CGFloat = 0.04
+    var maxBlur: CGFloat = 10.0
+    var maxScaleDrop: CGFloat = 0.045
 
     func body(content: Content) -> some View {
-        content.scrollTransition(.interactive.threshold(.visible(0.85)), axis: .vertical) { view, phase in
-            let distance = min(abs(phase.value), 1.0)
-            let curved = CGFloat(pow(distance, 1.55))
+        content.visualEffect { view, proxy in
+            guard let bounds = proxy.bounds(of: .scrollView), bounds.height > 1 else {
+                return view
+                    .blur(radius: 0)
+                    .scaleEffect(1.0)
+                    .opacity(1.0)
+            }
+
+            let h = bounds.height
+            let frame = proxy.frame(in: .scrollView)
+            // bounds.minY is the live vertical scroll offset (0 at top rest, <0 pull-down, >0 scroll-down)
+            let scrollOffset = bounds.minY
+            // Smoothly ramps 0 -> 1 as the user pulls or scrolls away from top rest
+            let motionFactor = min(abs(scrollOffset) / 64.0, 1.0)
+
+            // Focal plane sits cleanly in upper-middle at rest and centers during active scroll
+            let restFocusY = h * 0.34
+            let activeFocusY = h * 0.46
+            let focusY = restFocusY + (activeFocusY - restFocusY) * motionFactor
+
+            // Continuous normalized distance from focal plane (updates every 120Hz frame with every pixel dragged)
+            let normDist = min(abs(frame.midY - focusY) / max(h * 0.56, 1), 1.35)
+
+            // Smooth continuous curve during pull/scroll: zero cliff, gradual optical falloff across all items
+            let activeT = min(max((normDist - 0.10) / 0.98, 0), 1.0)
+            let activeCurve = CGFloat(pow(Double(activeT), 1.55))
+
+            // Subtle optical vignette at far bottom edge at rest; main cards remain razor sharp
+            let restT = min(max((normDist - 0.62) / 0.58, 0), 1.0)
+            let restCurve = CGFloat(pow(Double(restT), 1.9)) * 0.28
+
+            // Extra gentle pull-stretch modulation when overscrolling from top
+            let overscrollBoost = scrollOffset < 0 ? min(abs(scrollOffset) / 140.0, 0.35) : 0
+            let finalCurve = min(restCurve + (activeCurve - restCurve) * motionFactor + activeCurve * overscrollBoost, 1.0)
+
             return view
-                .blur(radius: curved * maxBlur)
-                .scaleEffect(1.0 - curved * maxScaleDrop)
-                .opacity(1.0 - Double(curved) * 0.24)
+                .blur(radius: finalCurve * maxBlur)
+                .scaleEffect(1.0 - finalCurve * maxScaleDrop)
+                .opacity(1.0 - Double(finalCurve) * 0.22)
         }
     }
 }

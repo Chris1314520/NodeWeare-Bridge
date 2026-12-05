@@ -41,6 +41,11 @@ final class ReviewScreensTests: XCTestCase {
 
         XCTAssertTrue(tabMe.exists, "Center '我' tab missing")
         XCTAssertTrue(tabSettings.exists, "Trailing '设置' tab missing")
+        let devicesLogo = app.buttons["devices-interactive-logo"].firstMatch
+        if waitForHittable(devicesLogo, timeout: 4) {
+            devicesLogo.tap()
+            usleep(250_000)
+        }
         capture("01-devices", in: app)
 
         // 2. Regression check: Direct 1-tap jump from Tab 1 (设备) -> Tab 3 (我)

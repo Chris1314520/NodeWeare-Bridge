@@ -84,7 +84,7 @@ struct SettingsView: View {
     }
 
     private func motionAndHapticsCard(palette: AppPalette) -> some View {
-        ElevatedCard(padding: 0) {
+        ElevatedCard(padding: 0, scrollDepthBlur: false) {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     iconBadge("hand.tap.fill", color: palette.accent)
@@ -101,6 +101,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
 
                 Divider().overlay(palette.hairline).padding(.leading, 62)
 
@@ -119,6 +120,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
 
                 Divider().overlay(palette.hairline).padding(.leading, 62)
 
@@ -141,6 +143,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(SpringPressButtonStyle(scale: 0.98))
                 .accessibilityIdentifier("replay-splash-button")
+                .curvedScrollDepthBlur(maxBlur: 8.5, maxScaleDrop: 0.03)
             }
         }
     }
@@ -198,7 +201,7 @@ struct SettingsView: View {
     private func aboutCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 18) {
             HStack(spacing: 14) {
-                NodeWeareLogoMark(size: 46, showFrame: true)
+                InteractiveSpinningLogoMark(size: 46, showFrame: true, accessibilityID: "about-interactive-logo")
                 VStack(alignment: .leading, spacing: 3) {
                     Text("NodeWeare Companion")
                         .font(.headline)
