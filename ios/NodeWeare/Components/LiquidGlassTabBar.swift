@@ -128,7 +128,7 @@ private struct NativeIOS26GlassTabBar: UIViewRepresentable {
         }
         control.activeTintColor = UIColor(palette.accent)
         control.inactiveTintColor = UIColor(palette.inkSecondary)
-        control.configureContentViews(baseViews, accentViews: accentViews)
+        control.configureContentViews(baseViews, accent: accentViews)
     }
 
     @MainActor
