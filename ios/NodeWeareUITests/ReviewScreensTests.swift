@@ -20,7 +20,9 @@ final class ReviewScreensTests: XCTestCase {
         app.tabBars.buttons["活动"].tap()
         capture("03-activity-empty", in: app)
         app.tabBars.buttons["设备"].tap()
-        app.navigationBars.buttons["添加电脑"].tap()
+        let addComputer = app.navigationBars.buttons["添加电脑"].firstMatch
+        XCTAssertTrue(addComputer.waitForExistence(timeout: 10), "Add-computer button did not appear")
+        addComputer.tap()
         let link = app.secureTextFields["pair-link"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         capture("04-pairing", in: app)
@@ -49,7 +51,10 @@ final class ReviewScreensTests: XCTestCase {
         if back.exists && back.isHittable { back.tap() }
         XCTAssertTrue(app.tabBars.buttons["活动"].waitForExistence(timeout: 5))
         app.tabBars.buttons["活动"].tap()
-        app.buttons["全部记录"].tap()
+        // The tab's list (and its segmented filter) renders after the tab switch; tapping at once was flaky.
+        let allRecords = app.buttons["全部记录"].firstMatch
+        XCTAssertTrue(allRecords.waitForExistence(timeout: 10), "Activity filter did not appear")
+        allRecords.tap()
         XCTAssertTrue(app.staticTexts["Sample workspace review"].waitForExistence(timeout: 5))
         capture("09-activity", in: app)
     }

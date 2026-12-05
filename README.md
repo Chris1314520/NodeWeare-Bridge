@@ -18,7 +18,7 @@ npm run start:lan      # desktop app with trusted-LAN relay
 npm run package:win    # portable Windows x64 bundle under dist/desktop/
 ```
 
-Use the desktop's **连接 / Connection** menu to switch between loopback-only and trusted LAN and restart after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The legacy web phone client is no longer built or served by default; `/m/` now shows the native-app instruction. The pairing link format remains compatible.
+Use the desktop's **连接 / Connection** menu to switch between loopback-only and trusted LAN and restart after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The web phone client has been removed; `/m/` only shows a hint to open the native iOS app. The pairing link format is unchanged.
 
 ### Workspace features
 
@@ -41,7 +41,6 @@ src/
 ui/                      desktop UI (React + Vite)       -> web-dist/
 desktop/                 Electron desktop launcher
 ios/                     native SwiftUI iPhone / iPad client + tests
-mobile/                  legacy uni-app source (optional development fallback)
 cloud-relay/             optional Cloudflare Worker relay
 DESIGN.md                shared design tokens & motion rules
 ```
@@ -56,18 +55,9 @@ xcodegen generate
 open NodeWeare.xcodeproj
 ```
 
-See [iOS README](./ios/README.md) for signing, simulator tests and phone pairing. Windows cannot compile or sign an IPA; GitHub Actions provides a macOS simulator test workflow. The repository retains legacy mobile source for compatibility and optional development experiments only.
+See [iOS README](./ios/README.md) for signing, simulator tests and phone pairing. Windows cannot compile or sign an IPA; GitHub Actions provides a macOS simulator test workflow.
 
 See [v2.2 verification and distribution notes](./docs/RELEASE-2.2.md) for the locally tested Windows package, CI workflow and the remaining iOS release checks.
-
-### Optional legacy development
-
-```bash
-npm --prefix mobile ci
-npm run build:mobile
-```
-
-Set `NWB_ENABLE_LEGACY_H5=1` explicitly before starting the local developer service to enable the legacy H5 route. It is excluded from the portable desktop release.
 
 ## Security model
 

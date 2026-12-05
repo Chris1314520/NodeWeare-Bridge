@@ -8,6 +8,11 @@ bindings = [
 ]
 
 # Pure Open-Source MIT Relay: SQLite Durable Objects work on Cloudflare Free Tier (100k req/day).
+#
+# Migrations are applied once and then frozen. As of v2.2 this relay has never been deployed,
+# so "v2" below is the first migration any real deployment will see. After your first
+# `wrangler deploy`, NEVER edit an existing [[migrations]] entry: append a new tag instead,
+# e.g. tag = "v3" with deleted_classes = ["OldClass"] or new_sqlite_classes = ["NewClass"].
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["BridgeRoom"]

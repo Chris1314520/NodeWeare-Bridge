@@ -4,7 +4,7 @@
 
 - Windows x64 便携包：`dist/desktop/NodeWeare-win32-x64/NodeWeare.exe`。分发时须保留整个目录，不能单独复制 exe。
 - 原生 iOS 工程：`ios/project.yml`、`ios/NodeWeare/`，在 macOS 使用 XcodeGen 生成工程后用 Xcode 构建。
-- H5 源码保留为可选开发兼容项，不属于默认桌面应用或 iOS 交付物。
+- 旧的 uni-app / H5 手机端已在 v2.2 删除（提交 21cea86），手机端只保留原生 iOS。
 - Windows 和 macOS GitHub Actions 工作流已配置，尚未在远程 CI 执行。
 
 ## 本机验收结果
@@ -22,12 +22,12 @@
 | iOS 固定密文测试样本 / plist | Node 端固定 AES-GCM/HMAC 测试向量核对、plist 静态解析通过 |
 | iOS Xcode 编译、模拟器及实机扫码 | 尚未验证；当前电脑为 Windows |
 
-开发测试使用模拟 Agent 与独立临时配置，没有发送付费模型请求。便携包包含运行时和 UI，不包含用户配置、会话、环境文件、旧 H5 或 iOS 工程。Windows 便携包未经发行签名。
+开发测试使用模拟 Agent 与独立临时配置，没有发送付费模型请求。便携包包含运行时和 UI，不包含用户配置、会话、环境文件或 iOS 工程。Windows 便携包未经发行签名。
 
 ## 发布边界
 
 - 桌面默认只开放本机。用户在菜单中明确切换可信局域网模式后才允许局域网配对，管理 API 依然保持本机。
 - 远程共享仅限显式共享的纯文本 Agent；本机 CLI、工具执行及敏感批准保留在电脑端。
 - 配对二维码含共享房间密钥，仅用于可信设备。重置配对会撤销所有旧链接，暂未实现逐设备身份认证。
-- 重复执行 `npm run package:win` 前，可将已有发布目录移至项目内的其他位置以保留旧版；打包脚本不会覆盖同名目录。
+- `npm run package:win` 会覆盖 `dist/desktop/` 下的同名旧包；要保留旧版，请在重新打包前先把它移走或改名。
 - iOS 真机交付需要 macOS/Xcode、自己的开发者签名与实际局域网连接验收；不得把尚未编译的源代码当作已签名 IPA。
