@@ -129,6 +129,7 @@ struct MeView: View {
                 palette: palette
             ) { onJumpTab(.activity) }
         }
+        .curvedScrollDepthBlur()
     }
 
     private func metricTile(

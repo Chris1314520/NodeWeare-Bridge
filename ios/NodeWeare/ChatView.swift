@@ -54,6 +54,7 @@ struct ChatView: View {
                                 canSend: canSend,
                                 statusText: statusLabel(line.status)
                             )
+                            .curvedScrollDepthBlur(maxBlur: 7.0, maxScaleDrop: 0.03)
                             .id(line.id)
                             .transition(.asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: 8)),

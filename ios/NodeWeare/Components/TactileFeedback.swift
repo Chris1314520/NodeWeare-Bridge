@@ -45,16 +45,70 @@ struct SpringPressButtonStyle: ButtonStyle {
     }
 }
 
-/// Elevated paper/obsidian card surface with optional subtle rubber-band vertical nudge on press.
+/// Curved dynamic Gaussian blur + depth scale applied as controls scroll further toward/away from viewport edges.
+struct CurvedScrollDepthBlurModifier: ViewModifier {
+    var maxBlur: CGFloat = 9.0
+    var maxScaleDrop: CGFloat = 0.04
+
+    func body(content: Content) -> some View {
+        content.scrollTransition(.interactive.threshold(.visible(0.85)), axis: .vertical) { view, phase in
+            let distance = min(abs(phase.value), 1.0)
+            let curved = CGFloat(pow(distance, 1.55))
+            return view
+                .blur(radius: curved * maxBlur)
+                .scaleEffect(1.0 - curved * maxScaleDrop)
+                .opacity(1.0 - Double(curved) * 0.24)
+        }
+    }
+}
+
+extension View {
+    func curvedScrollDepthBlur(maxBlur: CGFloat = 9.0, maxScaleDrop: CGFloat = 0.04) -> some View {
+        modifier(CurvedScrollDepthBlurModifier(maxBlur: maxBlur, maxScaleDrop: maxScaleDrop))
+    }
+
+    /// T3 Code ControlPill circular glass button styling (native iOS 26 .glassEffect on iOS 26+, tactile card fallback on 17-18).
+    @ViewBuilder
+    func glassCircleControl(palette: AppPalette) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            self
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(palette.surface)
+                        .overlay(Circle().strokeBorder(palette.hairline, lineWidth: 0.8))
+                        .shadow(color: palette.cardShadow, radius: 8, y: 3)
+                )
+        }
+        #else
+        self
+            .frame(width: 44, height: 44)
+            .background(
+                Circle()
+                    .fill(palette.surface)
+                    .overlay(Circle().strokeBorder(palette.hairline, lineWidth: 0.8))
+                    .shadow(color: palette.cardShadow, radius: 8, y: 3)
+            )
+        #endif
+    }
+}
+
+/// T3 Code inspired elevated grouped card with crisp hairline and automatic curved vertical-scroll depth blur.
 struct ElevatedCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     var padding: CGFloat = 16
     var cornerRadius: CGFloat = AppMetrics.cardRadius
+    var scrollDepthBlur: Bool = true
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         let palette = AppPalette(scheme: scheme)
-        content()
+        let card = content()
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -62,15 +116,46 @@ struct ElevatedCard<Content: View>: View {
                     .fill(palette.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(palette.hairline, lineWidth: 0.75)
+                            .strokeBorder(palette.hairline, lineWidth: 0.85)
                     )
-                    .shadow(color: palette.cardShadow, radius: 14, y: 5)
+                    .shadow(color: palette.cardShadow, radius: 12, y: 4)
             )
+        if scrollDepthBlur {
+            card.curvedScrollDepthBlur()
+        } else {
+            card
+        }
     }
 }
 
-/// iOS 26-inspired Liquid Glass Toggle Switch with refractive translucent droplet thumb on press/drag.
+/// Liquid Glass Toggle:
+/// - On iOS 26+ (Xcode 26 SDK): uses Apple's genuine native Liquid Glass Toggle (matching Settings VPN switch).
+/// - On iOS 17-18: uses our interactive refractive liquid droplet toggle.
 struct LiquidGlassToggle: View {
+    @Binding var isOn: Bool
+    var disabled: Bool = false
+    var accessibilityLabelText: String = "开关"
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Toggle(accessibilityLabelText, isOn: $isOn)
+                .labelsHidden()
+                .disabled(disabled)
+                .onChange(of: isOn) { _, _ in
+                    TactileHaptics.impact(.light, intensity: 0.6)
+                }
+                .accessibilityLabel(accessibilityLabelText)
+        } else {
+            FallbackLiquidGlassToggle(isOn: $isOn, disabled: disabled, accessibilityLabelText: accessibilityLabelText)
+        }
+        #else
+        FallbackLiquidGlassToggle(isOn: $isOn, disabled: disabled, accessibilityLabelText: accessibilityLabelText)
+        #endif
+    }
+}
+
+private struct FallbackLiquidGlassToggle: View {
     @Binding var isOn: Bool
     var disabled: Bool = false
     var accessibilityLabelText: String = "开关"
@@ -85,8 +170,7 @@ struct LiquidGlassToggle: View {
     private let restThumbHeight: CGFloat = 26
 
     private var effectiveProgress: CGFloat {
-        if let dragProgress { return dragProgress }
-        return isOn ? 1 : 0
+        dragProgress ?? (isOn ? 1 : 0)
     }
 
     var body: some View {
@@ -104,62 +188,27 @@ struct LiquidGlassToggle: View {
                         : (palette.isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
                 )
                 .frame(width: trackWidth, height: trackHeight)
+                .animation(.easeInOut(duration: 0.2), value: effectiveProgress > 0.5)
+
+            Capsule()
+                .fill(isInteracting ? Color.white.opacity(palette.isDark ? 0.24 : 0.42) : Color.white)
                 .overlay(
                     Capsule()
                         .strokeBorder(
-                            Color.white.opacity(palette.isDark ? 0.14 : 0.35),
-                            lineWidth: 0.6
+                            AngularGradient(
+                                colors: isInteracting
+                                    ? [.white, .cyan.opacity(0.6), .indigo.opacity(0.45), .white]
+                                    : [.white.opacity(0.85)],
+                                center: .center
+                            ),
+                            lineWidth: isInteracting ? 1.5 : 0.5
                         )
                 )
-                .animation(.easeInOut(duration: 0.2), value: effectiveProgress > 0.5)
-
-            // Refractive liquid glass droplet thumb
-            ZStack {
-                if isInteracting {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(palette.isDark ? 0.28 : 0.48),
-                                    Color.white.opacity(palette.isDark ? 0.08 : 0.14),
-                                    Color.white.opacity(palette.isDark ? 0.20 : 0.34),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    AngularGradient(
-                                        colors: [
-                                            Color.white.opacity(0.95),
-                                            Color.cyan.opacity(0.55),
-                                            Color.indigo.opacity(0.42),
-                                            Color.white.opacity(0.85),
-                                            Color.green.opacity(effectiveProgress > 0.5 ? 0.50 : 0.20),
-                                            Color.white.opacity(0.95),
-                                        ],
-                                        center: .center
-                                    ),
-                                    lineWidth: 1.5
-                                )
-                        )
-                        .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
-                } else {
-                    Capsule()
-                        .fill(Color.white)
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.8), lineWidth: 0.5)
-                        )
-                        .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1.5)
-                }
-            }
-            .frame(width: activeThumbWidth, height: activeThumbHeight)
-            .offset(x: offsetX)
-            .animation(AppMetrics.bounceSpring, value: isInteracting)
-            .animation(AppMetrics.pillSpring, value: effectiveProgress)
+                .shadow(color: Color.black.opacity(0.16), radius: isInteracting ? 8 : 3, y: 2)
+                .frame(width: activeThumbWidth, height: activeThumbHeight)
+                .offset(x: offsetX)
+                .animation(AppMetrics.bounceSpring, value: isInteracting)
+                .animation(AppMetrics.pillSpring, value: effectiveProgress)
         }
         .frame(width: trackWidth + 10, height: 44)
         .contentShape(Rectangle())
@@ -173,19 +222,11 @@ struct LiquidGlassToggle: View {
                         TactileHaptics.impact(.light, intensity: 0.45)
                     }
                     let start: CGFloat = isOn ? 1 : 0
-                    let delta = value.translation.width / max(travel, 1)
-                    dragProgress = min(max(start + delta, 0), 1)
+                    dragProgress = min(max(start + value.translation.width / max(travel, 1), 0), 1)
                 }
                 .onEnded { value in
-                    let finalState: Bool
-                    if abs(value.translation.width) < 6 {
-                        finalState = !isOn
-                    } else {
-                        finalState = (dragProgress ?? (isOn ? 1 : 0)) >= 0.5
-                    }
-                    if finalState != isOn {
-                        TactileHaptics.impact(.medium, intensity: 0.65)
-                    }
+                    let finalState = abs(value.translation.width) < 6 ? !isOn : ((dragProgress ?? (isOn ? 1 : 0)) >= 0.5)
+                    if finalState != isOn { TactileHaptics.impact(.medium, intensity: 0.65) }
                     withAnimation(AppMetrics.pillSpring) {
                         isOn = finalState
                         dragProgress = nil
@@ -200,8 +241,52 @@ struct LiquidGlassToggle: View {
     }
 }
 
-/// Interactive Liquid Glass segmented pill with direct tap AND scrub-drag micro-rebound.
+/// Interactive Liquid Glass segmented control:
+/// - On iOS 26+ (Xcode 26 SDK): uses Apple's native Liquid Glass segmented Picker (real magnifying droplet).
+/// - On iOS 17-18: uses our custom scrubbable sliding glass pill.
 struct LiquidGlassSegmentedControl<Option: Identifiable & Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
+    var icon: ((Option) -> String)? = nil
+    var accessibilityID: ((Option) -> String)? = nil
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Picker("", selection: $selection) {
+                ForEach(options) { option in
+                    Text(title(option))
+                        .tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            .onChange(of: selection) { _, _ in
+                TactileHaptics.selection()
+            }
+        } else {
+            FallbackGlassSegmentedControl(
+                options: options,
+                selection: $selection,
+                title: title,
+                icon: icon,
+                accessibilityID: accessibilityID
+            )
+        }
+        #else
+        FallbackGlassSegmentedControl(
+            options: options,
+            selection: $selection,
+            title: title,
+            icon: icon,
+            accessibilityID: accessibilityID
+        )
+        #endif
+    }
+}
+
+private struct FallbackGlassSegmentedControl<Option: Identifiable & Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> String
@@ -212,9 +297,7 @@ struct LiquidGlassSegmentedControl<Option: Identifiable & Hashable>: View {
     @State private var dragFraction: CGFloat? = nil
     @State private var isDragging = false
 
-    private var selectedIndex: Int {
-        options.firstIndex(of: selection) ?? 0
-    }
+    private var selectedIndex: Int { options.firstIndex(of: selection) ?? 0 }
 
     var body: some View {
         let palette = AppPalette(scheme: scheme)
@@ -229,43 +312,14 @@ struct LiquidGlassSegmentedControl<Option: Identifiable & Hashable>: View {
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(palette.surfaceMuted)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: 0.75)
-                    )
+                    .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.75))
 
-                // Sliding glass pill indicator
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: palette.isDark
-                                ? [Color.white.opacity(isDragging ? 0.26 : 0.19), Color.white.opacity(isDragging ? 0.12 : 0.10)]
-                                : [Color.white.opacity(isDragging ? 0.92 : 0.98), Color.white.opacity(isDragging ? 0.72 : 0.88)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: isDragging
-                                        ? [Color.white.opacity(0.95), Color.cyan.opacity(0.45), palette.accent.opacity(0.35), Color.white.opacity(0.8)]
-                                        : [Color.white.opacity(palette.isDark ? 0.25 : 0.95), palette.hairline],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: isDragging ? 1.3 : 0.8
-                            )
-                    )
-                    .shadow(color: palette.glassShadow.opacity(isDragging ? 0.9 : 0.55), radius: isDragging ? 10 : 5, y: isDragging ? 4 : 2)
-                    .frame(
-                        width: max(segmentWidth + (isDragging ? 6 : 0), 20),
-                        height: geo.size.height - inset * 2 + (isDragging ? 4 : 0)
-                    )
-                    .offset(x: inset + progress * segmentWidth - (isDragging ? 3 : 0))
+                    .fill(palette.isDark ? Color.white.opacity(0.18) : Color.white)
+                    .shadow(color: palette.glassShadow.opacity(0.55), radius: 5, y: 2)
+                    .frame(width: max(segmentWidth, 20), height: geo.size.height - inset * 2)
+                    .offset(x: inset + progress * segmentWidth)
                     .animation(AppMetrics.pillSpring, value: progress)
-                    .animation(AppMetrics.bounceSpring, value: isDragging)
 
                 HStack(spacing: 0) {
                     ForEach(Array(options.enumerated()), id: \.element.id) { idx, option in
@@ -273,21 +327,17 @@ struct LiquidGlassSegmentedControl<Option: Identifiable & Hashable>: View {
                         Button {
                             guard selection != option else { return }
                             TactileHaptics.selection()
-                            withAnimation(AppMetrics.pillSpring) {
-                                selection = option
-                            }
+                            withAnimation(AppMetrics.pillSpring) { selection = option }
                         } label: {
                             HStack(spacing: 5) {
                                 if let icon {
-                                    Image(systemName: icon(option))
-                                        .font(.caption.weight(.semibold))
+                                    Image(systemName: icon(option)).font(.caption.weight(.semibold))
                                 }
                                 Text(title(option))
                                     .font(.subheadline.weight(isActive ? .semibold : .medium))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(isActive ? palette.ink : palette.inkSecondary)
-                            .scaleEffect(isActive && isDragging ? 1.05 : 1.0)
                             .frame(width: segmentWidth, height: geo.size.height - inset * 2)
                             .contentShape(Rectangle())
                         }
@@ -301,28 +351,16 @@ struct LiquidGlassSegmentedControl<Option: Identifiable & Hashable>: View {
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        if !isDragging {
-                            isDragging = true
-                            TactileHaptics.impact(.light, intensity: 0.4)
-                        }
+                        isDragging = true
                         let raw = (value.location.x - inset - segmentWidth * 0.5) / max(segmentWidth, 1)
-                        let clamped = min(max(raw, 0), CGFloat(count - 1))
-                        let prevIdx = Int(round(dragFraction ?? CGFloat(selectedIndex)))
-                        let nextIdx = Int(round(clamped))
-                        if prevIdx != nextIdx { TactileHaptics.selection() }
-                        dragFraction = clamped
+                        dragFraction = min(max(raw, 0), CGFloat(count - 1))
                     }
                     .onEnded { _ in
                         if let dragFraction {
                             let targetIdx = min(max(Int(round(dragFraction)), 0), count - 1)
-                            withAnimation(AppMetrics.pillSpring) {
-                                selection = options[targetIdx]
-                            }
+                            withAnimation(AppMetrics.pillSpring) { selection = options[targetIdx] }
                         }
-                        withAnimation(AppMetrics.bounceSpring) {
-                            dragFraction = nil
-                            isDragging = false
-                        }
+                        withAnimation(AppMetrics.bounceSpring) { dragFraction = nil; isDragging = false }
                     }
             )
         }
@@ -343,11 +381,11 @@ struct AgentAvatarView: View {
     private var gradientColors: [Color] {
         switch provider {
         case "ollama":
-            return [Color(red: 0.16, green: 0.62, blue: 0.55), Color(red: 0.10, green: 0.44, blue: 0.47)]
+            return [Color(red: 0.14, green: 0.62, blue: 0.55), Color(red: 0.08, green: 0.44, blue: 0.47)]
         case "openai-compat":
-            return [Color(red: 0.22, green: 0.40, blue: 0.92), Color(red: 0.38, green: 0.28, blue: 0.88)]
+            return [Color(red: 0.18, green: 0.36, blue: 0.92), Color(red: 0.36, green: 0.25, blue: 0.88)]
         default:
-            return [Color(red: 0.25, green: 0.47, blue: 0.94), Color(red: 0.14, green: 0.30, blue: 0.78)]
+            return [Color(red: 0.16, green: 0.39, blue: 0.92), Color(red: 0.10, green: 0.26, blue: 0.78)]
         }
     }
 

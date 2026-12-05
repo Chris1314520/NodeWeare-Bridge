@@ -10,6 +10,8 @@ struct NodeWeareApp: App {
 
     @State private var showSplash = false
     @State private var didEvaluateLaunchSplash = false
+    @State private var contentBlur: CGFloat = 0
+    @State private var contentScale: CGFloat = 1.0
 
     private var resolvedAppearance: AppAppearance {
         AppAppearance(rawValue: appearanceRaw) ?? .system
@@ -19,23 +21,27 @@ struct NodeWeareApp: App {
         WindowGroup {
             ZStack {
                 RootView(onReplaySplash: {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        showSplash = true
-                    }
+                    contentBlur = 28
+                    contentScale = 0.96
+                    showSplash = true
                 })
                 .environmentObject(workspace)
+                .blur(radius: contentBlur)
+                .scaleEffect(contentScale)
 
                 if showSplash {
-                    SplashOverlayView {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            showSplash = false
-                        }
+                    SplashOverlayView(
+                        backgroundBlur: $contentBlur,
+                        backgroundScale: $contentScale
+                    ) {
+                        showSplash = false
+                        contentBlur = 0
+                        contentScale = 1.0
                     }
                     .zIndex(10)
-                    .transition(.opacity)
                 }
             }
-            .tint(Color(red: 0.169, green: 0.310, blue: 0.847))
+            .tint(Color(red: 0.106, green: 0.306, blue: 0.847))
             .preferredColorScheme(resolvedAppearance.colorScheme)
             .onAppear {
                 guard !didEvaluateLaunchSplash else { return }
@@ -43,10 +49,14 @@ struct NodeWeareApp: App {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("--skip-splash") {
                     showSplash = false
+                    contentBlur = 0
+                    contentScale = 1.0
                     return
                 }
                 #endif
                 if splashEnabled {
+                    contentBlur = 28
+                    contentScale = 0.96
                     showSplash = true
                 }
             }

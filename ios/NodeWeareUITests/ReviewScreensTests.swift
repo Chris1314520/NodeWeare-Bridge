@@ -15,31 +15,41 @@ final class ReviewScreensTests: XCTestCase {
         return XCTWaiter().wait(for: [exp], timeout: timeout) == .completed
     }
 
+    private func resolveButton(id: String, title: String, in app: XCUIApplication) -> XCUIElement {
+        let byID = app.buttons[id].firstMatch
+        if byID.exists { return byID }
+        return app.buttons[title].firstMatch
+    }
+
     func testNativeDesktopCompanion() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--reset-vault", "--skip-splash"]
         app.launch()
 
-        // 1. Initial Devices screen + 5-tab Liquid Glass bar (设备 · Agent · 我 · 活动 · 设置)
-        let tabDevices = app.buttons["tab-devices"].firstMatch
-        let tabAgents = app.buttons["tab-agents"].firstMatch
-        let tabMe = app.buttons["tab-me"].firstMatch
-        let tabActivity = app.buttons["tab-activity"].firstMatch
-        let tabSettings = app.buttons["tab-settings"].firstMatch
+        // 1. Wait for 5-tab native Liquid Glass bar (设备 · Agent · 我 · 活动 · 设置)
+        XCTAssertTrue(
+            app.buttons["设备"].firstMatch.waitForExistence(timeout: 15) ||
+            app.buttons["tab-devices"].firstMatch.waitForExistence(timeout: 2),
+            "Liquid Glass 5-tab bar did not appear"
+        )
+        let tabDevices = resolveButton(id: "tab-devices", title: "设备", in: app)
+        let tabAgents = resolveButton(id: "tab-agents", title: "Agent", in: app)
+        let tabMe = resolveButton(id: "tab-me", title: "我", in: app)
+        let tabActivity = resolveButton(id: "tab-activity", title: "活动", in: app)
+        let tabSettings = resolveButton(id: "tab-settings", title: "设置", in: app)
 
-        XCTAssertTrue(tabDevices.waitForExistence(timeout: 15), "Liquid glass tab bar did not appear")
         XCTAssertTrue(tabMe.exists, "Center '我' tab missing")
         XCTAssertTrue(tabSettings.exists, "Trailing '设置' tab missing")
         capture("01-devices", in: app)
 
-        // 2. Regression check: Direct 1-tap jump from Tab 1 (设备) -> Tab 3 (我) without stopping at Tab 2!
+        // 2. Regression check: Direct 1-tap jump from Tab 1 (设备) -> Tab 3 (我)
         tabMe.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["设备安全凭证"], timeout: 8), "Direct 1-tap jump from Tab 1 to Tab 3 (我) failed")
         usleep(450_000)
         capture("02-me-center", in: app)
 
-        // 3. Direct jump from Tab 3 (我) -> Tab 5 (设置) + verify Day/Night mode toggle
+        // 3. Direct jump from Tab 3 (我) -> Tab 5 (设置)
         tabSettings.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["外观模式"], timeout: 8), "Settings tab did not appear")
         usleep(450_000)
@@ -66,7 +76,7 @@ final class ReviewScreensTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已同步"].waitForExistence(timeout: 25))
         capture("06-connected-device", in: app)
 
-        // 5. Horizontal swipe from Tab 1 (设备) -> Tab 2 (Agent) to verify swipe paging
+        // 5. Horizontal swipe from Tab 1 (设备) -> Tab 2 (Agent)
         app.swipeLeft()
         let agent = app.descendants(matching: .any)["agent-fixture-sim"].firstMatch
         if !waitForHittable(agent, timeout: 4) {
@@ -89,7 +99,6 @@ final class ReviewScreensTests: XCTestCase {
         usleep(450_000)
         capture("08-chat-bubbles", in: app)
 
-        // Pop back from ChatView to Agents list
         let back = app.navigationBars.buttons.element(boundBy: 0)
         if back.exists && back.isHittable { back.tap() }
 
@@ -100,12 +109,14 @@ final class ReviewScreensTests: XCTestCase {
         XCTAssertTrue(waitForHittable(allRecords, timeout: 10), "Activity filter did not appear")
         allRecords.tap()
         XCTAssertTrue(app.staticTexts["Sample workspace review"].waitForExistence(timeout: 6))
+        usleep(300_000)
         capture("09-activity", in: app)
 
-        // 8. Dark mode check across Settings & Me + Splash animation preview
+        // 8. Dark mode check across Settings & Me
         tabSettings.tap()
-        let darkButton = app.buttons["theme-dark"].firstMatch
-        XCTAssertTrue(waitForHittable(darkButton, timeout: 8))
+        XCTAssertTrue(waitForHittable(app.staticTexts["外观模式"], timeout: 8))
+        let darkButton = resolveButton(id: "theme-dark", title: "黑夜", in: app)
+        XCTAssertTrue(waitForHittable(darkButton, timeout: 6), "Dark mode segment not found")
         darkButton.tap()
         sleep(1)
         capture("10-settings-dark", in: app)
@@ -115,13 +126,15 @@ final class ReviewScreensTests: XCTestCase {
         usleep(450_000)
         capture("11-me-dark", in: app)
 
-        // Preview curved-rotation splash animation from Settings
+        // 9. Preview bare-triangle 120° curved spin + rack-focus Gaussian blur handoff
         tabSettings.tap()
         let replayBtn = app.buttons["replay-splash-button"].firstMatch
         XCTAssertTrue(waitForHittable(replayBtn, timeout: 8))
         replayBtn.tap()
-        usleep(350_000)
-        capture("12-splash-motion", in: app)
-        sleep(2)
+        usleep(440_000)
+        capture("12-splash-spin", in: app)
+        usleep(860_000)
+        capture("13-splash-rackfocus", in: app)
+        sleep(1)
     }
 }

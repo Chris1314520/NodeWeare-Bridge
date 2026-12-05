@@ -7,10 +7,9 @@ private struct PagerOffsetKey: PreferenceKey {
     }
 }
 
-/// Root 5-tab workspace with continuous horizontal swipe paging and a floating Liquid Glass tab slider.
-/// Tab layout: 设备 (0) · Agent (1) · 我 (2, center) · 活动 (3) · 设置 (4, last).
-/// Keeping a single NavigationStack at the root ensures pushed ChatView gets native iOS keyboard avoidance
-/// and edge-swipe-back with zero conflict against the horizontal tab pager.
+/// Root 5-tab workspace with continuous horizontal swipe paging, curved distance-based Gaussian blur
+/// on horizontal swipes, and a floating genuine iOS 26 Liquid Glass 5-Tab Bar.
+/// Tab order: 设备 (0) · Agent (1) · 我 (2, center) · 活动 (3) · 设置 (4, last).
 struct RootView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
@@ -37,38 +36,43 @@ struct RootView: View {
                 ZStack(alignment: .bottom) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 0) {
-                            DevicesView()
-                                .background(
-                                    GeometryReader { firstPageProxy in
-                                        Color.clear.preference(
-                                            key: PagerOffsetKey.self,
-                                            value: -firstPageProxy.frame(in: .named("RootPagerViewport")).minX
-                                        )
-                                    }
-                                )
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .id(AppTab.devices)
-
-                            AgentsView(path: $agentsPath) {
-                                selectTab(.devices)
+                            horizontalPage(.devices, width: geo.size.width, height: geo.size.height) {
+                                DevicesView()
                             }
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            .background(
+                                GeometryReader { firstPageProxy in
+                                    Color.clear.preference(
+                                        key: PagerOffsetKey.self,
+                                        value: -firstPageProxy.frame(in: .named("RootPagerViewport")).minX
+                                    )
+                                }
+                            )
+                            .id(AppTab.devices)
+
+                            horizontalPage(.agents, width: geo.size.width, height: geo.size.height) {
+                                AgentsView(path: $agentsPath) {
+                                    selectTab(.devices)
+                                }
+                            }
                             .id(AppTab.agents)
 
-                            MeView(
-                                onJumpTab: { selectTab($0) },
-                                onOpenPair: { quickPairing = true }
-                            )
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            horizontalPage(.me, width: geo.size.width, height: geo.size.height) {
+                                MeView(
+                                    onJumpTab: { selectTab($0) },
+                                    onOpenPair: { quickPairing = true }
+                                )
+                            }
                             .id(AppTab.me)
 
-                            ActivityView()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .id(AppTab.activity)
+                            horizontalPage(.activity, width: geo.size.width, height: geo.size.height) {
+                                ActivityView()
+                            }
+                            .id(AppTab.activity)
 
-                            SettingsView(onReplaySplash: onReplaySplash)
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .id(AppTab.settings)
+                            horizontalPage(.settings, width: geo.size.width, height: geo.size.height) {
+                                SettingsView(onReplaySplash: onReplaySplash)
+                            }
+                            .id(AppTab.settings)
                         }
                         .scrollTargetLayout()
                     }
@@ -112,6 +116,23 @@ struct RootView: View {
         .alert("NodeWeare", isPresented: Binding(get: { workspace.error != nil }, set: { if !$0 { workspace.error = nil } })) {
             Button("知道了", role: .cancel) { workspace.error = nil }
         } message: { Text(workspace.error ?? "") }
+    }
+
+    /// Applies curved distance-based Gaussian blur & subtle depth scaling as a page moves away horizontally.
+    private func horizontalPage<Content: View>(
+        _ tab: AppTab,
+        width: CGFloat,
+        height: CGFloat,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let distance = min(abs(CGFloat(tab.rawValue) - pageProgress), 1.0)
+        let curved = pow(distance, 1.55)
+
+        return content()
+            .frame(width: width, height: height)
+            .blur(radius: curved * 14.0)
+            .scaleEffect(1.0 - curved * 0.04)
+            .opacity(1.0 - Double(curved) * 0.22)
     }
 
     /// Direct 1-tap jump to any tab (e.g. Tab 1 -> Tab 3 or Tab 5 without intermediate stop).

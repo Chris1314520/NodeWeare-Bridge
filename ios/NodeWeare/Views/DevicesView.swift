@@ -102,13 +102,7 @@ struct DevicesView: View {
                 Image(systemName: "plus")
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(palette.accent)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        Circle()
-                            .fill(palette.surface)
-                            .overlay(Circle().strokeBorder(palette.hairline, lineWidth: 0.8))
-                            .shadow(color: palette.cardShadow, radius: 8, y: 3)
-                    )
+                    .glassCircleControl(palette: palette)
             }
             .buttonStyle(SpringPressButtonStyle(scale: 0.90))
             .accessibilityLabel("添加电脑")

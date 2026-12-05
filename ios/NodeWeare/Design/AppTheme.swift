@@ -82,170 +82,187 @@ enum AppTab: Int, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// T3 Code Mobile inspired porcelain-light & true-OLED-obsidian palette tailored for NodeWeare.
 struct AppPalette {
     let scheme: ColorScheme
 
     var isDark: Bool { scheme == .dark }
 
+    // T3 Code --color-screen: #fcfcfc (light) / #0a0a0a (dark)
     var canvas: Color {
-        isDark ? Color(red: 0.055, green: 0.060, blue: 0.075) : Color(red: 0.968, green: 0.962, blue: 0.946)
+        isDark ? Color(red: 0.039, green: 0.039, blue: 0.039) : Color(red: 0.988, green: 0.988, blue: 0.988)
     }
 
+    // Chat backdrop slightly separated from bubbles
     var chatCanvas: Color {
-        isDark ? Color(red: 0.050, green: 0.054, blue: 0.068) : Color(red: 0.942, green: 0.938, blue: 0.928)
+        isDark ? Color(red: 0.039, green: 0.039, blue: 0.039) : Color(red: 0.961, green: 0.961, blue: 0.965)
     }
 
+    // T3 Code --color-card: #ffffff (light) / #111111 (dark)
     var surface: Color {
-        isDark ? Color(red: 0.105, green: 0.114, blue: 0.138) : Color.white
+        isDark ? Color(red: 0.067, green: 0.067, blue: 0.067) : Color.white
     }
 
+    // T3 Code --color-grouped-card: #f4f4f5 (light) / #1a1b1b (dark)
     var surfaceMuted: Color {
-        isDark ? Color(red: 0.145, green: 0.156, blue: 0.188) : Color(red: 0.945, green: 0.938, blue: 0.922)
+        isDark ? Color(red: 0.102, green: 0.106, blue: 0.106) : Color(red: 0.957, green: 0.957, blue: 0.961)
     }
 
+    // T3 Code --color-border: #e4e4e7 (light) / #191919 (dark)
     var hairline: Color {
-        isDark ? Color.white.opacity(0.09) : Color(red: 0.11, green: 0.105, blue: 0.095).opacity(0.09)
+        isDark ? Color.white.opacity(0.10) : Color(red: 0.894, green: 0.894, blue: 0.906)
     }
 
+    // T3 Code --color-foreground: #27272a (light) / #f5f5f5 (dark)
     var ink: Color {
-        isDark ? Color(red: 0.955, green: 0.960, blue: 0.975) : Color(red: 0.110, green: 0.106, blue: 0.094)
+        isDark ? Color(red: 0.961, green: 0.961, blue: 0.961) : Color(red: 0.153, green: 0.153, blue: 0.165)
     }
 
+    // T3 Code --color-foreground-secondary: #6f6f79 (light) / #838383 (dark)
     var inkSecondary: Color {
-        isDark ? Color(red: 0.65, green: 0.67, blue: 0.73) : Color(red: 0.37, green: 0.36, blue: 0.33)
+        isDark ? Color(red: 0.56, green: 0.56, blue: 0.58) : Color(red: 0.435, green: 0.435, blue: 0.475)
     }
 
     var inkTertiary: Color {
-        isDark ? Color(red: 0.46, green: 0.49, blue: 0.56) : Color(red: 0.54, green: 0.52, blue: 0.48)
+        isDark ? Color(red: 0.45, green: 0.45, blue: 0.48) : Color(red: 0.54, green: 0.54, blue: 0.58)
     }
 
+    // T3 Code --color-primary: #1b4ed8 (light) / #346bf1 (dark)
     var accent: Color {
-        isDark ? Color(red: 0.34, green: 0.52, blue: 1.00) : Color(red: 0.169, green: 0.310, blue: 0.847)
+        isDark ? Color(red: 0.204, green: 0.420, blue: 0.945) : Color(red: 0.106, green: 0.306, blue: 0.847)
     }
 
     var accentSoft: Color {
-        isDark ? accent.opacity(0.20) : Color(red: 0.906, green: 0.929, blue: 0.992)
+        isDark ? Color(red: 0.071, green: 0.106, blue: 0.204) : Color(red: 0.878, green: 0.902, blue: 0.969)
     }
 
+    // T3 Code --color-danger-foreground / --color-danger
     var redline: Color {
-        isDark ? Color(red: 1.00, green: 0.36, blue: 0.25) : Color(red: 0.769, green: 0.239, blue: 0.133)
+        isDark ? Color(red: 1.00, green: 0.392, blue: 0.404) : Color(red: 0.757, green: 0.00, blue: 0.027)
     }
 
     var redlineSoft: Color {
-        isDark ? redline.opacity(0.18) : Color(red: 0.984, green: 0.918, blue: 0.894)
+        isDark ? Color(red: 0.188, green: 0.071, blue: 0.078) : Color(red: 0.988, green: 0.922, blue: 0.925)
     }
 
     var online: Color {
-        isDark ? Color(red: 0.24, green: 0.82, blue: 0.49) : Color(red: 0.180, green: 0.478, blue: 0.306)
+        isDark ? Color(red: 0.22, green: 0.82, blue: 0.48) : Color(red: 0.14, green: 0.55, blue: 0.33)
     }
 
     var onlineSoft: Color {
-        online.opacity(isDark ? 0.18 : 0.13)
+        online.opacity(isDark ? 0.16 : 0.12)
     }
 
     var warning: Color {
-        isDark ? Color(red: 0.96, green: 0.71, blue: 0.24) : Color(red: 0.659, green: 0.416, blue: 0.071)
+        isDark ? Color(red: 1.0, green: 0.725, blue: 0.0) : Color(red: 0.733, green: 0.302, blue: 0.0)
     }
 
     var userBubble: Color {
-        isDark ? Color(red: 0.20, green: 0.38, blue: 0.92) : Color(red: 0.169, green: 0.310, blue: 0.847)
+        isDark ? Color(red: 0.204, green: 0.420, blue: 0.945) : Color(red: 0.106, green: 0.306, blue: 0.847)
     }
 
     var agentBubble: Color {
-        isDark ? Color(red: 0.135, green: 0.146, blue: 0.178) : Color.white
+        isDark ? Color(red: 0.102, green: 0.106, blue: 0.106) : Color.white
     }
 
     var cardShadow: Color {
-        isDark ? Color.black.opacity(0.45) : Color(red: 0.11, green: 0.10, blue: 0.08).opacity(0.07)
+        isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.05)
     }
 
     var glassShadow: Color {
-        isDark ? Color.black.opacity(0.55) : Color(red: 0.11, green: 0.10, blue: 0.08).opacity(0.14)
+        isDark ? Color.black.opacity(0.50) : Color.black.opacity(0.11)
     }
 }
 
 enum AppMetrics {
-    static let tabBarHeight: CGFloat = 64
+    static let tabBarHeight: CGFloat = 62
     static let tabBarBottomClearance: CGFloat = 96
-    static let cardRadius: CGFloat = 20
+    // T3 Code MOBILE_SHAPE.group.ios = 24
+    static let cardRadius: CGFloat = 24
     static let controlRadius: CGFloat = 14
     static let pillSpring = Animation.spring(response: 0.34, dampingFraction: 0.78)
-    static let bounceSpring = Animation.spring(response: 0.28, dampingFraction: 0.62)
+    static let bounceSpring = Animation.spring(response: 0.26, dampingFraction: 0.62)
     static let pageSpring = Animation.spring(response: 0.36, dampingFraction: 0.86)
 }
 
-/// Crisp vector rendering of the NodeWeare 3-node icon for splash, profile & empty states.
+/// Bare equilateral 3-node triangle mark (no outer square border), geometrically centered
+/// on its centroid so a 120° single-edge rotation aligns cleanly onto its own symmetry axis.
+struct NodeWeareTriangleLogo: View {
+    var size: CGFloat = 96
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let center = CGPoint(x: w * 0.5, y: h * 0.5)
+            // Equilateral triangle circumradius around centroid so 120° maps vertex -> vertex cleanly
+            let radius = min(w, h) * 0.34
+
+            // Angles: bottom apex at +90°, top-right at -30°, top-left at -150°
+            func vertex(_ deg: Double) -> CGPoint {
+                let rad = deg * .pi / 180.0
+                return CGPoint(
+                    x: center.x + CGFloat(cos(rad)) * radius,
+                    y: center.y + CGFloat(sin(rad)) * radius
+                )
+            }
+
+            let topLeft = vertex(-150)
+            let topRight = vertex(-30)
+            let bottom = vertex(90)
+
+            let nodeInk = scheme == .dark
+                ? Color(red: 0.96, green: 0.96, blue: 0.97)
+                : Color(red: 0.085, green: 0.085, blue: 0.095)
+            let cobaltBlue = scheme == .dark
+                ? Color(red: 0.24, green: 0.47, blue: 1.00)
+                : Color(red: 0.106, green: 0.306, blue: 0.847)
+
+            var tri = Path()
+            tri.move(to: topLeft)
+            tri.addLine(to: topRight)
+            tri.addLine(to: bottom)
+            tri.closeSubpath()
+
+            context.stroke(
+                tri,
+                with: .color(nodeInk),
+                style: StrokeStyle(lineWidth: radius * 0.28, lineCap: .round, lineJoin: .round)
+            )
+
+            let dotR = radius * 0.42
+            for pt in [topLeft, topRight] {
+                let rect = CGRect(x: pt.x - dotR, y: pt.y - dotR, width: dotR * 2, height: dotR * 2)
+                context.fill(Path(ellipseIn: rect), with: .color(nodeInk))
+            }
+
+            let blueRect = CGRect(x: bottom.x - dotR, y: bottom.y - dotR, width: dotR * 2, height: dotR * 2)
+            context.fill(Path(ellipseIn: blueRect), with: .color(cobaltBlue))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Framed badge variant for profile/about cards; splash uses bare NodeWeareTriangleLogo directly.
 struct NodeWeareLogoMark: View {
-    var size: CGFloat = 88
+    var size: CGFloat = 56
     var showFrame: Bool = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let corner = size * 0.26
+        let palette = AppPalette(scheme: scheme)
+        let corner = size * 0.28
         ZStack {
             if showFrame {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: scheme == .dark
-                                ? [Color(red: 0.14, green: 0.15, blue: 0.19), Color(red: 0.09, green: 0.10, blue: 0.13)]
-                                : [Color(red: 0.992, green: 0.988, blue: 0.976), Color(red: 0.955, green: 0.946, blue: 0.926)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(palette.surfaceMuted)
                     .overlay(
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(
-                                scheme == .dark
-                                    ? Color.white.opacity(0.14)
-                                    : Color(red: 0.85, green: 0.83, blue: 0.79),
-                                lineWidth: max(1.5, size * 0.032)
-                            )
-                    )
-                    .shadow(
-                        color: scheme == .dark ? Color.black.opacity(0.45) : Color.black.opacity(0.10),
-                        radius: size * 0.14,
-                        y: size * 0.06
+                            .strokeBorder(palette.hairline, lineWidth: 1)
                     )
             }
-
-            Canvas { context, canvasSize in
-                let w = canvasSize.width
-                let h = canvasSize.height
-                let topLeft = CGPoint(x: w * 0.315, y: h * 0.365)
-                let topRight = CGPoint(x: w * 0.685, y: h * 0.365)
-                let bottom = CGPoint(x: w * 0.50, y: h * 0.675)
-
-                let nodeStrokeColor = scheme == .dark
-                    ? Color(red: 0.94, green: 0.95, blue: 0.98)
-                    : Color(red: 0.085, green: 0.085, blue: 0.085)
-                let accentBlue = scheme == .dark
-                    ? Color(red: 0.30, green: 0.50, blue: 1.00)
-                    : Color(red: 0.106, green: 0.298, blue: 0.878)
-
-                var tri = Path()
-                tri.move(to: topLeft)
-                tri.addLine(to: topRight)
-                tri.addLine(to: bottom)
-                tri.closeSubpath()
-
-                context.stroke(
-                    tri,
-                    with: .color(nodeStrokeColor),
-                    style: StrokeStyle(lineWidth: w * 0.056, lineCap: .round, lineJoin: .round)
-                )
-
-                let r = w * 0.086
-                for pt in [topLeft, topRight] {
-                    let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
-                    context.fill(Path(ellipseIn: rect), with: .color(nodeStrokeColor))
-                }
-
-                let blueRect = CGRect(x: bottom.x - r, y: bottom.y - r, width: r * 2, height: r * 2)
-                context.fill(Path(ellipseIn: blueRect), with: .color(accentBlue))
-            }
-            .padding(showFrame ? size * 0.08 : 0)
+            NodeWeareTriangleLogo(size: showFrame ? size * 0.78 : size)
         }
         .frame(width: size, height: size)
     }
