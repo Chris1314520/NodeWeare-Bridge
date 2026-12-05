@@ -9,6 +9,8 @@ private struct PagerOffsetKey: PreferenceKey {
 
 /// Root 5-tab workspace with continuous horizontal swipe paging and a floating Liquid Glass tab slider.
 /// Tab layout: 设备 (0) · Agent (1) · 我 (2, center) · 活动 (3) · 设置 (4, last).
+/// Keeping a single NavigationStack at the root ensures pushed ChatView gets native iOS keyboard avoidance
+/// and edge-swipe-back with zero conflict against the horizontal tab pager.
 struct RootView: View {
     @EnvironmentObject var workspace: Workspace
     @Environment(\.colorScheme) private var scheme
@@ -21,7 +23,6 @@ struct RootView: View {
     @State private var agentsPath: [SharedAgent] = []
     @State private var quickPairing = false
 
-    private var isInChatDetail: Bool { !agentsPath.isEmpty }
     private var pendingApprovals: Int {
         workspace.activity.filter { $0.kind == "approval" && $0.state == "pending" }.count
     }
@@ -29,80 +30,64 @@ struct RootView: View {
     var body: some View {
         let palette = AppPalette(scheme: scheme)
 
-        GeometryReader { geo in
-            let pageWidth = max(geo.size.width, 1)
+        NavigationStack(path: $agentsPath) {
+            GeometryReader { geo in
+                let pageWidth = max(geo.size.width, 1)
 
-            ZStack(alignment: .bottom) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        NavigationStack {
+                ZStack(alignment: .bottom) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
                             DevicesView()
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .id(AppTab.devices)
+                                .background(
+                                    GeometryReader { firstPageProxy in
+                                        Color.clear.preference(
+                                            key: PagerOffsetKey.self,
+                                            value: -firstPageProxy.frame(in: .named("RootPagerViewport")).minX
+                                        )
+                                    }
+                                )
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .id(AppTab.devices)
 
-                        NavigationStack(path: $agentsPath) {
                             AgentsView(path: $agentsPath) {
                                 selectTab(.devices)
                             }
-                            .navigationDestination(for: SharedAgent.self) { agent in
-                                ChatView(agent: agent, roomID: workspace.selected?.id ?? "")
-                            }
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .id(AppTab.agents)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .id(AppTab.agents)
 
-                        NavigationStack {
                             MeView(
                                 onJumpTab: { selectTab($0) },
                                 onOpenPair: { quickPairing = true }
                             )
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .id(AppTab.me)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .id(AppTab.me)
 
-                        NavigationStack {
                             ActivityView()
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .id(AppTab.activity)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .id(AppTab.activity)
 
-                        NavigationStack {
                             SettingsView(onReplaySplash: onReplaySplash)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .id(AppTab.settings)
                         }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .id(AppTab.settings)
+                        .scrollTargetLayout()
                     }
-                    .scrollTargetLayout()
-                    .background(
-                        GeometryReader { inner in
-                            Color.clear.preference(
-                                key: PagerOffsetKey.self,
-                                value: -inner.frame(in: .named("RootPager")).origin.x
-                            )
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $scrollID)
+                    .background(palette.canvas.ignoresSafeArea())
+                    .onPreferenceChange(PagerOffsetKey.self) { offset in
+                        let maxIdx = CGFloat(AppTab.allCases.count - 1)
+                        pageProgress = min(max(offset / pageWidth, 0), maxIdx)
+                    }
+                    .onChange(of: scrollID) { _, next in
+                        if let next {
+                            selectedTab = next
+                            withAnimation(AppMetrics.pillSpring) {
+                                pageProgress = CGFloat(next.rawValue)
+                            }
                         }
-                    )
-                }
-                .coordinateSpace(name: "RootPager")
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $scrollID)
-                .scrollDisabled(isInChatDetail)
-                .background(palette.canvas.ignoresSafeArea())
-                .onPreferenceChange(PagerOffsetKey.self) { offset in
-                    let maxIdx = CGFloat(AppTab.allCases.count - 1)
-                    pageProgress = min(max(offset / pageWidth, 0), maxIdx)
-                }
-                .onChange(of: scrollID) { _, next in
-                    if let next, next != selectedTab {
-                        selectedTab = next
                     }
-                }
-                .onChange(of: workspace.selected?.id) { _, _ in
-                    agentsPath.removeAll()
-                }
 
-                // Floating iOS 26-style Liquid Glass 5-Tab Bar (auto-hides smoothly inside ChatView)
-                if !isInChatDetail {
                     LiquidGlassTabBar(
                         selectedTab: selectedTab,
                         pageProgress: pageProgress,
@@ -112,10 +97,16 @@ struct RootView: View {
                         },
                         onLiveScrub: { _ in }
                     )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                .coordinateSpace(name: "RootPagerViewport")
             }
-            .animation(AppMetrics.pillSpring, value: isInChatDetail)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: SharedAgent.self) { agent in
+                ChatView(agent: agent, roomID: workspace.selected?.id ?? "")
+            }
+        }
+        .onChange(of: workspace.selected?.id) { _, _ in
+            agentsPath.removeAll()
         }
         .sheet(isPresented: $quickPairing) { PairView() }
         .alert("NodeWeare", isPresented: Binding(get: { workspace.error != nil }, set: { if !$0 { workspace.error = nil } })) {
@@ -128,6 +119,7 @@ struct RootView: View {
         withAnimation(AppMetrics.pageSpring) {
             selectedTab = target
             scrollID = target
+            pageProgress = CGFloat(target.rawValue)
         }
     }
 }

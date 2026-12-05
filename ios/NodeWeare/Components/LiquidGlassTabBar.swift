@@ -92,7 +92,6 @@ struct LiquidGlassTabBar: View {
                     ForEach(tabs) { tab in
                         let distance = abs(clamped - CGFloat(tab.rawValue))
                         let focus = max(0, 1 - distance)
-                        let isSelected = selectedTab == tab && !isScrubbing
                         let isCenterMe = tab == .me
 
                         Button {
@@ -121,11 +120,7 @@ struct LiquidGlassTabBar: View {
                                     .font(.system(size: 11, weight: focus > 0.5 ? .semibold : .medium))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(
-                                focus > 0.45
-                                    ? palette.accent
-                                    : (isSelected ? palette.accent : palette.inkSecondary)
-                            )
+                            .foregroundStyle(focus > 0.45 ? palette.accent : palette.inkSecondary)
                             .frame(width: slotWidth, height: AppMetrics.tabBarHeight)
                             .contentShape(Rectangle())
                         }
@@ -242,10 +237,11 @@ private struct LiquidGlassDroplet: View {
                                 Color.white.opacity(0.95),
                             ]
                             : [
-                                Color.white.opacity(isDark ? 0.34 : 0.96),
-                                accent.opacity(isDark ? 0.28 : 0.18),
-                                Color.white.opacity(isDark ? 0.12 : 0.65),
-                                Color.white.opacity(isDark ? 0.34 : 0.96),
+                                Color.white.opacity(isDark ? 0.42 : 0.98),
+                                Color.cyan.opacity(isDark ? 0.34 : 0.24),
+                                accent.opacity(isDark ? 0.36 : 0.22),
+                                Color.white.opacity(isDark ? 0.16 : 0.72),
+                                Color.white.opacity(isDark ? 0.42 : 0.98),
                             ],
                         center: .center
                     ),

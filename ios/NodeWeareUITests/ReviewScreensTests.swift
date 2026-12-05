@@ -36,11 +36,13 @@ final class ReviewScreensTests: XCTestCase {
         // 2. Regression check: Direct 1-tap jump from Tab 1 (设备) -> Tab 3 (我) without stopping at Tab 2!
         tabMe.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["设备安全凭证"], timeout: 8), "Direct 1-tap jump from Tab 1 to Tab 3 (我) failed")
+        usleep(450_000)
         capture("02-me-center", in: app)
 
         // 3. Direct jump from Tab 3 (我) -> Tab 5 (设置) + verify Day/Night mode toggle
         tabSettings.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["外观模式"], timeout: 8), "Settings tab did not appear")
+        usleep(450_000)
         capture("03-settings-light", in: app)
 
         // 4. Direct jump from Tab 5 (设置) -> Tab 1 (设备), then open Pairing
@@ -71,16 +73,20 @@ final class ReviewScreensTests: XCTestCase {
             tabAgents.tap()
         }
         XCTAssertTrue(waitForHittable(agent, timeout: 10), "Shared agent row did not appear")
+        usleep(450_000)
         capture("07-agents-wechat-list", in: app)
 
         // 6. QQ/WeChat style chat screen + send message + verify reply bubble
         agent.tap()
         let composer = app.descendants(matching: .any)["chat-input"].firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitForHittable(composer, timeout: 8))
         composer.tap()
         composer.typeText("Summarize the demo.")
-        app.buttons["发送"].firstMatch.tap()
+        let sendButton = app.buttons["发送"].firstMatch
+        XCTAssertTrue(waitForHittable(sendButton, timeout: 6), "Send button was obscured by keyboard")
+        sendButton.tap()
         XCTAssertTrue(app.staticTexts["Fixture reply: Native E2EE chat is working."].waitForExistence(timeout: 20))
+        usleep(450_000)
         capture("08-chat-bubbles", in: app)
 
         // Pop back from ChatView to Agents list
@@ -106,6 +112,7 @@ final class ReviewScreensTests: XCTestCase {
 
         tabMe.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["设备安全凭证"], timeout: 8))
+        usleep(450_000)
         capture("11-me-dark", in: app)
 
         // Preview curved-rotation splash animation from Settings
