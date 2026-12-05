@@ -61,6 +61,7 @@ struct AgentsView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
+        .trackVerticalScrollDepth()
         .background(palette.canvas.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .refreshable { workspace.refresh() }

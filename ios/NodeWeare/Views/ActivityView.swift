@@ -60,6 +60,7 @@ struct ActivityView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
+        .trackVerticalScrollDepth()
         .background(palette.canvas.ignoresSafeArea())
         .refreshable { workspace.refresh() }
         .toolbar(.hidden, for: .navigationBar)

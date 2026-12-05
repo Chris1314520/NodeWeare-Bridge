@@ -47,6 +47,7 @@ struct SettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
+        .trackVerticalScrollDepth()
         .background(palette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("清空所有已保存电脑？", isPresented: $confirmClearAll, titleVisibility: .visible) {

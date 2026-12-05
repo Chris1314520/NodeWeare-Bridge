@@ -120,7 +120,7 @@ struct RootView: View {
 
     /// Seamless front-to-back depth parallax + C2-continuous Gaussian blur across horizontal swipes.
     /// The closer page stays in front with a soft floating edge shadow while the receding page tucks
-    /// smoothly behind it with continuous blur, depth scaling, and gentle dimming — eliminating hard cuts.
+    /// smoothly behind it with continuous blur, depth scaling, and gentle dimming — zero seam & zero rest bleed.
     private func horizontalPage<Content: View>(
         _ tab: AppTab,
         width: CGFloat,
@@ -128,16 +128,20 @@ struct RootView: View {
         palette: AppPalette,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let signedDelta = CGFloat(tab.rawValue) - pageProgress
-        let d = min(abs(signedDelta), 1.0)
+        let rawDelta = CGFloat(tab.rawValue) - pageProgress
+        let clampedDelta = min(max(rawDelta, -1.0), 1.0)
+        let d = abs(clampedDelta)
+        let isResting = d < 0.002
+        let isNear = abs(rawDelta) < 1.05
         // C2-continuous Hermite smoothstep (zero derivative at 0 and 1 -> no snap or seam)
         let smooth = d * d * (3.0 - 2.0 * d)
-        let blurRadius = CGFloat(pow(Double(d), 1.35)) * 12.0
-        let scale = 1.0 - smooth * 0.065
-        // Smooth inward parallax tuck so foreground page overlaps receding background page continuously
-        let parallaxX = -signedDelta * width * 0.14 * smooth
-        let dimOpacity = Double(smooth) * (palette.isDark ? 0.22 : 0.08)
-        let edgeShadow = Double(sin(Double(d) * .pi)) * (palette.isDark ? 0.45 : 0.16)
+        // Smooth bell curve: peaks mid-swipe, returns cleanly to 0 at rest & adjacent idle pages (no bleed)
+        let transitionBell = CGFloat(sin(Double(d) * .pi))
+        let blurRadius: CGFloat = (isResting || !isNear) ? 0 : CGFloat(pow(Double(d), 1.3)) * 11.0
+        let scale: CGFloat = isResting ? 1.0 : (1.0 - smooth * 0.065)
+        let parallaxX: CGFloat = isNear ? (-clampedDelta * width * 0.16 * transitionBell) : 0
+        let dimOpacity: Double = (isResting || !isNear) ? 0 : Double(smooth) * (palette.isDark ? 0.24 : 0.09)
+        let edgeShadow: Double = (isResting || !isNear) ? 0 : Double(transitionBell) * (palette.isDark ? 0.42 : 0.16)
 
         return content()
             .frame(width: width, height: height)
@@ -151,8 +155,8 @@ struct RootView: View {
             .offset(x: parallaxX)
             .shadow(
                 color: Color.black.opacity(edgeShadow),
-                radius: 26,
-                x: signedDelta >= 0 ? -10 : 10,
+                radius: edgeShadow > 0 ? 22 : 0,
+                x: clampedDelta >= 0 ? -10 : 10,
                 y: 0
             )
             .zIndex(Double(10.0 - d * 5.0))

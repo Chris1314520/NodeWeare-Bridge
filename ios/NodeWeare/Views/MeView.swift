@@ -36,6 +36,7 @@ struct MeView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
+        .trackVerticalScrollDepth()
         .background(palette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .alert("修改本机昵称", isPresented: $editingName) {
