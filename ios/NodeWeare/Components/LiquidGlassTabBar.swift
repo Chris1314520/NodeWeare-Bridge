@@ -266,13 +266,21 @@ private final class NodeWeareTabSegmentedControl: UISegmentedControl {
         contentViews = base
         accentViews = accent
         setNeedsLayout()
-        layoutIfNeeded()
-        refreshIndicatorMasks()
+        if bounds.width > 1 {
+            layoutIfNeeded()
+            refreshIndicatorMasks()
+        }
     }
 
     private func injectIfNeeded() {
+        guard bounds.width > 1 else { return }
         let segments = findSegmentViews()
-        guard segments.count == contentViews.count, segments.count == accentViews.count else { return }
+        guard segments.count == contentViews.count,
+              segments.count == accentViews.count,
+              segments.allSatisfy({ $0.frame.width > 1 }),
+              let firstSeg = segments.first,
+              let lastSeg = segments.last,
+              firstSeg.frame.origin.x < lastSeg.frame.origin.x else { return }
 
         for (index, segment) in segments.enumerated() {
             let tab = AppTab.allCases[index]
