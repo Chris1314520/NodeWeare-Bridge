@@ -70,18 +70,18 @@ struct ChatView: View {
                         Button { workspace.stop(agent) } label: { Image(systemName: "stop.circle.fill").font(.title).frame(minWidth: 44, minHeight: 44) }
                             .disabled(!canSend).accessibilityLabel("停止回复")
                     } else {
-                        Button { if workspace.chat(draft, with: agent) { draft = "" } } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(minWidth: 44, minHeight: 44) }
+                        Button { if workspace.chat(draft, with: agent) { draft = ""; focused = false } } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(minWidth: 44, minHeight: 44) }
                             .disabled(!canSend || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf8.count > 8000)
                             .accessibilityLabel("发送")
                     }
                 }
-                HStack {
-                    if !canSend { Text("电脑未连接或 Agent 已取消共享").foregroundStyle(.secondary) }
-                    else { Text("共享文本会话").foregroundStyle(.secondary) }
-                    Spacer()
-                    Text("\(draft.utf8.count) / 8000 B").foregroundStyle(draft.utf8.count > 8000 ? Color.red : Color.secondary)
+                HStack(spacing: 8) {
+                    if !canSend { Text("电脑未连接或 Agent 已取消共享").foregroundStyle(.secondary).lineLimit(1) }
+                    else { Text("共享文本会话").foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer(minLength: 4)
+                    Text("\(draft.utf8.count)/8000 B").monospacedDigit().fixedSize().foregroundStyle(draft.utf8.count > 8000 ? Color.red : Color.secondary)
                 }.font(.caption)
-            }.padding(12).background(.bar)
+            }.padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
         }
         .confirmationDialog("清空本次会话？", isPresented: $clearing) {
             Button("清空", role: .destructive) { workspace.clearThread(agent) }

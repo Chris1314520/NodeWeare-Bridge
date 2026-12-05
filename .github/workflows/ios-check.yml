@@ -88,10 +88,25 @@ jobs:
         if: always()
         run: |
           if [ -d ios/build/Review.xcresult ]; then
-            mkdir -p ios/build/screenshots
+            mkdir -p ios/build/raw-attachments ios/build/screenshots
             xcrun xcresulttool export attachments \
               --path ios/build/Review.xcresult \
-              --output-path ios/build/screenshots || true
+              --output-path ios/build/raw-attachments || true
+            python3 - <<'PY'
+          import json, os, re, shutil
+          raw = "ios/build/raw-attachments"
+          out = "ios/build/screenshots"
+          manifest = os.path.join(raw, "manifest.json")
+          if os.path.exists(manifest):
+              for entry in json.load(open(manifest)):
+                  for att in entry.get("attachments", []):
+                      src = att.get("exportedFileName", "")
+                      name = att.get("suggestedHumanReadableName", "")
+                      if src.endswith(".png") and os.path.exists(os.path.join(raw, src)):
+                          m = re.match(r"^(\d{2}-[a-z0-9-]+)", name)
+                          dst = (m.group(1) + ".png") if m else src
+                          shutil.copy2(os.path.join(raw, src), os.path.join(out, dst))
+          PY
             ls -la ios/build/screenshots || true
           fi
       - name: Upload iOS review screenshots

@@ -44,8 +44,10 @@ final class ReviewScreensTests: XCTestCase {
         composer.typeText("Summarize the demo.")
         app.buttons["发送"].tap()
         XCTAssertTrue(app.staticTexts["Fixture reply: Native E2EE chat is working."].waitForExistence(timeout: 20))
-        app.swipeDown()
         capture("08-chat-reply", in: app)
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.exists && back.isHittable { back.tap() }
+        XCTAssertTrue(app.tabBars.buttons["活动"].waitForExistence(timeout: 5))
         app.tabBars.buttons["活动"].tap()
         app.buttons["全部记录"].tap()
         XCTAssertTrue(app.staticTexts["Sample workspace review"].waitForExistence(timeout: 5))

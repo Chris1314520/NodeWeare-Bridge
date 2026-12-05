@@ -275,7 +275,13 @@ test('v2 Security & Mobile E2EE: Admin API isolated from public relay, receiver 
         payload: { instructions: 'Summarize auth test status' },
       },
     });
-    await new Promise((r) => setTimeout(r, 300));
+    const deadline = Date.now() + 4_000;
+    while (
+      Date.now() < deadline &&
+      !taskUpdates.some((u) => u.taskId === taskId && u.state === 'completed' && u.result?.output)
+    ) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
     assert.ok(
       taskUpdates.some((u) => u.taskId === taskId && u.state === 'completed' && u.result?.output),
       'Mobile dispatched task should run on shared agent and return completed update',
