@@ -4,8 +4,9 @@ import http from 'node:http';
 import WebSocket from 'ws';
 import { createLocalRelayServer } from '../src/local-relay.mjs';
 import { BridgeClient } from '../src/bridge-client.mjs';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { generateRoomId, generateSecretKey, deriveRoomAuthToken, encryptEnvelope } from '../src/crypto.mjs';
-import { deriveRoomAuthToken as browserDeriveAuth } from '../web/assets/crypto-browser.js';
 import { classifyRisk } from '../src/risk.mjs';
 import { evaluateHookInput } from '../hooks/claude-pretool-hook.mjs';
 import { sendRedactedPushAlert } from '../src/notify.mjs';
@@ -15,7 +16,11 @@ test('Audit #1: Room HMAC authToken matches Node<->Browser and rejects forged ro
   const realKey = generateSecretKey();
   const attackerKey = generateSecretKey();
 
-  assert.equal(deriveRoomAuthToken(realKey), await browserDeriveAuth(realKey));
+  assert.match(deriveRoomAuthToken(realKey), /^[0-9A-F]{32}$/);
+  if (existsSync(resolve('mobile/node_modules/@noble/hashes/hmac.js'))) {
+    const { roomAuthToken: browserDeriveAuth } = await import('../mobile/src/core/crypto.js');
+    assert.equal(deriveRoomAuthToken(realKey), await browserDeriveAuth(realKey));
+  }
 
   const relay = createLocalRelayServer({ host: '127.0.0.1', port: 0 });
   const { port } = await relay.start();

@@ -29,7 +29,7 @@ export class BridgeStore {
     }
     this.dbPath = dbPath;
     this.db = new DatabaseSync(dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS items (
         id TEXT PRIMARY KEY,
@@ -106,32 +106,71 @@ export class BridgeStore {
     assertBoundedString(title, 'title', MAX_TITLE_LENGTH);
 
     const payloadJson = canonicalJson(payload ?? {});
-    const existing = this.db.prepare('SELECT * FROM items WHERE id = ?').get(id);
-    if (existing) {
-      if (
-        existing.kind !== kind ||
-        existing.sender_id !== senderId ||
-        existing.payload_json !== payloadJson
-      ) {
-        throw new ProtocolError('Task ID already exists with different payload.', 409);
+    // Reserve the ID and check its identity in one transaction, including across processes.
+    let inTx = false;
+    try {
+      this.db.exec('BEGIN IMMEDIATE');
+      inTx = true;
+      const existing = this.db.prepare('SELECT * FROM items WHERE id = ?').get(id);
+      if (existing) {
+        if (
+          existing.kind !== kind ||
+          existing.sender_id !== senderId ||
+          existing.target_peer !== targetPeer ||
+          existing.payload_json !== payloadJson
+        ) {
+          throw new ProtocolError('Task ID already exists with different payload.', 409);
+        }
+        const result = { item: this._decode(existing), deduplicated: true };
+        this.db.exec('COMMIT');
+        inTx = false;
+        return result;
       }
-      return { item: this._decode(existing), deduplicated: true };
+
+      let count = this.db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+      if (count >= MAX_RECORDS) {
+        // Evict oldest resolved terminal records first so long-lived hosts never brick at 5,000 rows.
+        const toPrune = Math.max(100, count - MAX_RECORDS + 1);
+        this.db
+          .prepare(
+            `DELETE FROM items WHERE id IN (
+               SELECT id FROM items
+               WHERE state IN ('approved', 'rejected', 'completed', 'failed', 'canceled')
+               ORDER BY updated_at ASC
+               LIMIT ?
+             )`,
+          )
+          .run(toPrune);
+        count = this.db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+        if (count >= MAX_RECORDS) {
+          throw new ProtocolError('Local ledger reached max capacity (5000 items).', 503);
+        }
+      }
+
+      const now = Date.now();
+      this.db
+        .prepare(
+          `INSERT INTO items (id, kind, sender_id, target_peer, title, risk_level, payload_json, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        )
+        .run(id, kind, senderId, targetPeer, title, riskLevel, payloadJson, now, now);
+
+      const result = { item: this.get(id), deduplicated: false };
+      this.db.exec('COMMIT');
+      inTx = false;
+      return result;
+    } catch (err) {
+      if (inTx) {
+        try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
+      }
+      throw err;
     }
+  }
 
-    const count = this.db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
-    if (count >= MAX_RECORDS) {
-      throw new ProtocolError('Local ledger reached max capacity (5000 items).', 503);
-    }
-
-    const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT INTO items (id, kind, sender_id, target_peer, title, risk_level, payload_json, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-      )
-      .run(id, kind, senderId, targetPeer, title, riskLevel, payloadJson, now, now);
-
-    return { item: this.get(id), deduplicated: false };
+  /** Unfinished work belongs to a previous process/session; never resume it automatically. */
+  cancelUnfinished(note) {
+    this.db.prepare(`UPDATE items SET state = 'canceled', decision_note = ?, updated_at = ?
+      WHERE state IN ('pending', 'running')`).run(note, Date.now());
   }
 
   resolveItem(id, { state, decisionNote = null, result = null }) {
@@ -153,11 +192,11 @@ export class BridgeStore {
     }
 
     const now = Date.now();
-    this.db
+    const update = this.db
       .prepare(
         `UPDATE items
          SET state = ?, decision_note = ?, result_json = ?, updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND state = ?`,
       )
       .run(
         state,
@@ -165,7 +204,9 @@ export class BridgeStore {
         result !== null ? JSON.stringify(result) : existing.result ? JSON.stringify(existing.result) : null,
         now,
         id,
+        existing.state,
       );
+    if (!update.changes) throw new ProtocolError('Item changed before the decision was applied.', 409);
     return this.get(id);
   }
 

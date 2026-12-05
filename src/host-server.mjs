@@ -1,45 +1,73 @@
 /**
- * Unified NodeWeare v2.0 Host Server.
- * Powers the ToDesk-style Desktop App, Web Console, Mobile PWA, Local Agent Scanner,
- * DM + Group Chat Orchestrator, Remote PC Agent Pulling, and Inline Redline Approvals on ONE port.
+ * NodeWeare Host: composes the pieces behind the desktop app.
+ *
+ *   admin listener (127.0.0.1)  -> desktop UI + guarded /api/* + SSE
+ *   public listener (relay)     -> mobile app + E2EE WebSocket relay (tunnel / LAN safe)
+ *
+ * Domain logic lives in focused modules:
+ *   providers/*      local agent discovery + execution
+ *   orchestrator/*   conversations, group routing, remote PCs
+ *   host/*           HTTP guard, routes, SSE hub, approval gate, phone bridge
  */
+import os from 'node:os';
 import QRCode from 'qrcode';
 import { createLocalRelayServer, startCloudflaredTunnel } from './local-relay.mjs';
-import {
-  buildPairingUrl,
-  generatePairingPin,
-  generateRoomId,
-  generateSecretKey,
-  keyFingerprint,
-} from './crypto.mjs';
+import { buildPairingUrl, generatePairingPin, generateRoomId, generateSecretKey, keyFingerprint } from './crypto.mjs';
 import { loadOrCreateProfile, saveProfile, updateProfileFields, getLedgerPath } from './config.mjs';
-import { scanLocalAgents, saveCustomProvider, deleteCustomProvider } from './providers/scanner.mjs';
+import {
+  scanLocalAgents,
+  applySharing,
+  saveCustomProvider as persistCustomProvider,
+  deleteCustomProvider as removeCustomProvider,
+} from './providers/scanner.mjs';
 import { runProviderTurn, launchProviderInteractiveLogin } from './providers/runner.mjs';
 import { getAccount, signInWithGhCli, signInLocalProfile, signOutAccount } from './auth/account.mjs';
 import { ChatStore } from './orchestrator/chat-store.mjs';
 import { GroupRouter } from './orchestrator/group-router.mjs';
-import { RemotePeerManager } from './orchestrator/remote-manager.mjs';
+import { RemotePeerManager, canShareRemoteAgent } from './orchestrator/remote-manager.mjs';
 import { BridgeStore } from './store.mjs';
 import { classifyRisk } from './risk.mjs';
-import { MAX_ENVELOPE_BYTES } from './protocol.mjs';
+import { HttpError, guardAdminRequest, sendJson } from './host/http.mjs';
+import { createEventHub } from './host/event-hub.mjs';
+import { createApprovalGate } from './host/approval-gate.mjs';
+import { createMobileBridge } from './host/mobile-bridge.mjs';
+import { buildRoutes, createRouter } from './host/routes.mjs';
 
-async function readJson(req) {
-  const chunks = [];
-  let total = 0;
-  for await (const chunk of req) {
-    total += chunk.length;
-    if (total > MAX_ENVELOPE_BYTES) throw new Error('Request body too large.');
-    chunks.push(chunk);
+/** Prefer physical RFC1918 Wi-Fi/Ethernet NICs over WSL/Docker/Hyper-V virtual adapters. */
+function lanAddress() {
+  const candidates = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    const virtual = /vethernet|wsl|docker|vmware|virtualbox|tailscale|utun|tun|tap|mihomo|clash|loopback/i.test(name);
+    for (const ni of list || []) {
+      if (ni.family !== 'IPv4' || ni.internal || ni.address.startsWith('169.254.')) continue;
+      let score = virtual ? 0 : 100;
+      if (ni.address.startsWith('192.168.')) score += 30;
+      else if (ni.address.startsWith('10.')) score += 20;
+      else if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ni.address)) score += 10;
+      candidates.push({ address: ni.address, score });
+    }
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0]?.address || '127.0.0.1';
 }
 
-function sendJson(res, status, data) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(JSON.stringify(data));
+function memberOf(agent) {
+  return {
+    ref: agent.ref,
+    handle: agent.handle,
+    name: agent.name,
+    origin: agent.origin,
+    hostName: agent.hostName,
+    provider: agent.provider,
+  };
+}
+
+function restrictRemoteSharing(agents) {
+  return agents.map((agent) => ({
+    ...agent,
+    remoteShareAllowed: canShareRemoteAgent(agent),
+    sharedToRemote: canShareRemoteAgent(agent) && agent.sharedToRemote,
+  }));
 }
 
 export async function createNodeWeareHost({
@@ -50,117 +78,84 @@ export async function createNodeWeareHost({
   dbPath = null,
   onLog = () => {},
 } = {}) {
-  let profile = loadOrCreateProfile({ relayWsUrl: `ws://127.0.0.1:${relayPort ?? (port === 0 ? 0 : port + 1)}` });
+  let profile = loadOrCreateProfile();
   const chatStore = new ChatStore(dbPath || getLedgerPath('workspace-chat'));
+  chatStore.cancelUnfinished('Host restarted before reply completed.');
   const approvalStore = new BridgeStore(dbPath === ':memory:' ? ':memory:' : getLedgerPath('approvals'));
-  /** @type {Set<import('node:http').ServerResponse>} */
-  const sseClients = new Set();
-  /** @type {Map<string, { resolve: Function, timer: any }>} */
-  const approvalWaiters = new Map();
-  /** @type {Map<string, object>} */
-  const observedPeers = new Map();
+  approvalStore.cancelUnfinished('Host restarted; unfinished operation canceled');
+  const events = createEventHub();
+  const broadcast = (evt) => events.broadcast(evt);
 
-  let cachedLocalAgents = await scanLocalAgents({ sharedIds: profile.sharedAgents });
+  let localAgents = restrictRemoteSharing(await scanLocalAgents({ sharedIds: profile.sharedAgents }));
   let publicOrigin = `http://127.0.0.1:${port}`;
+  let relayWsUrl = null;
   let tunnel = null;
-  let simRemotePeer = null;
+  let demoPeer = null;
+  let demoPeerPromise = null;
+  let qrCache = { url: '', dataUrl: '' };
+  let resettingPairing = false;
 
-  function broadcastEvent(evt) {
-    const line = `data: ${JSON.stringify(evt)}\n\n`;
-    for (const res of sseClients) {
-      try {
-        res.write(line);
-      } catch {
-        sseClients.delete(res);
-      }
-    }
-  }
+  const patchProfile = (fields) => {
+    profile = updateProfileFields(fields);
+    return profile;
+  };
 
-  function requestHostApproval({ senderId, agentName, hostName, title, summary, command, diff = null, risk, conversationId = null }) {
-    const id = crypto.randomUUID();
-    const { item } = approvalStore.upsertItem({
-      id,
-      kind: 'approval',
-      senderId: senderId || 'host-gate',
-      targetPeer: 'operator',
-      title,
-      riskLevel: risk.level,
-      payload: {
-        conversationId,
-        agentName,
-        host: hostName || profile.hostName,
-        command: String(command || '').slice(0, 1000),
-        diff,
-        summary,
-        risk,
-      },
-    });
-    broadcastEvent({ type: 'approval.created', item });
-    remoteManager.hostClient?.sendEncrypted({ kind: 'approval.request', item }).catch(() => {});
+  // ---------- Approval gate + remote PCs ----------
+  let remoteManager = null;
+  const approvalGate = createApprovalGate({
+    approvalStore,
+    broadcast,
+    getHostClient: () => remoteManager?.hostClient,
+    getProfile: () => profile,
+  });
 
-    return new Promise((resolveGate) => {
-      const timer = setTimeout(() => {
-        approvalWaiters.delete(id);
-        try {
-          approvalStore.resolveItem(id, { state: 'rejected', decisionNote: 'Timed out waiting for approval' });
-        } catch {}
-        resolveGate({ approved: false, note: 'Timed out waiting for approval', approvalId: id });
-      }, 180_000);
-      approvalWaiters.set(id, { resolve: resolveGate, timer });
-    });
-  }
-
-  const remoteManager = new RemotePeerManager({
-    profile,
+  remoteManager = new RemotePeerManager({
+    getProfile: () => profile,
     chatStore,
-    getLocalAgents: async () => cachedLocalAgents,
-    runLocalAgentTurn: ({ agent, messages, systemPrompt, onDelta }) =>
-      runProviderTurn({ agent, messages, systemPrompt, onDelta }),
-    authorizeIncomingTurn: async ({ agent, prompt, senderId, senderRole }) => {
+    turnStore: new BridgeStore(dbPath === ':memory:' ? ':memory:' : getLedgerPath('remote-turns')),
+    getLocalAgents: async () => localAgents,
+    runLocalAgentTurn: (args) => runProviderTurn(args),
+    authorizeIncomingTurn: async ({ agent, prompt, senderId, signal }) => {
+      if (!canShareRemoteAgent(agent)) return { approved: false, note: 'Remote tool execution is not permitted.' };
       const risk = classifyRisk({ command: prompt, action: prompt });
-      const needsGate =
-        risk.level === 'HIGH' ||
-        risk.level === 'CRITICAL' ||
-        (Boolean(profile.awayMode) && senderRole !== 'mobile');
-      if (!needsGate) return { approved: true, note: '' };
-      return requestHostApproval({
-        senderId: `host-${profile.deviceId}`,
+      // Shared room key cannot authenticate operator identity; never exempt claimed 'mobile' role from Away Guard
+      // or allow room-side self-approval of incoming remote turns.
+      const awayGuard = Boolean(profile.awayMode);
+      if (!risk.requiresApprovalByDefault && !awayGuard) return { approved: true, note: '' };
+      return approvalGate.request({
         agentName: `${agent.name} (Remote Request)`,
         hostName: profile.hostName,
         title: `[${agent.name}] ${risk.level} remote task requires host approval`,
         summary: `Remote caller "${senderId}" requested execution on ${profile.hostName}.`,
         command: prompt,
+        signal,
+        allowRoomDecision: false,
         risk: risk.level === 'LOW'
           ? { level: 'MEDIUM', reasons: [{ label: 'Away Guard active on host', labelZh: '宿主机离席拦截已开启' }] }
           : risk,
       });
     },
   });
-
   remoteManager.on('peers_changed', () => {
-    broadcastEvent({
+    broadcast({
       type: 'peers.updated',
       remotePeers: remoteManager.listConnectedRemotePeers(),
       remoteAgents: remoteManager.listPulledRemoteAgents(),
     });
   });
 
-  async function resolveAgentByRef(agentRef) {
-    if (agentRef.startsWith('local:')) {
-      return cachedLocalAgents.find((a) => a.ref === agentRef) || null;
-    }
-    if (agentRef.startsWith('remote:')) {
-      return remoteManager.listPulledRemoteAgents().find((a) => a.ref === agentRef) || null;
-    }
+  const resolveAgent = (ref) => {
+    if (ref.startsWith('local:')) return localAgents.find((a) => a.ref === ref) || null;
+    if (ref.startsWith('remote:')) return remoteManager.listPulledRemoteAgents().find((a) => a.ref === ref) || null;
     return null;
-  }
+  };
 
+  // ---------- Group chat ----------
   const groupRouter = new GroupRouter({
     chatStore,
-    onEvent: broadcastEvent,
-    requestApprovalGate: async ({ conversationId, agentMember, prompt, risk }) =>
-      requestHostApproval({
-        senderId: `host-${profile.deviceId}`,
+    onEvent: broadcast,
+    requestApprovalGate: ({ conversationId, agentMember, prompt, risk, signal }) =>
+      approvalGate.request({
         agentName: agentMember.name,
         hostName: agentMember.hostName || profile.hostName,
         title: `[${agentMember.name}] ${risk.level} directive intercepted`,
@@ -168,9 +163,11 @@ export async function createNodeWeareHost({
         command: prompt,
         risk,
         conversationId,
+        signal,
+        allowRoomDecision: canShareRemoteAgent(agentMember),
       }),
-    executeAgentTurn: async ({ agentRef, messages, systemPrompt, onDelta }) => {
-      const agent = await resolveAgentByRef(agentRef);
+    executeAgentTurn: async ({ agentRef, messages, systemPrompt, onDelta, signal }) => {
+      const agent = resolveAgent(agentRef);
       if (!agent) throw new Error(`Agent "${agentRef}" is offline or unavailable.`);
       if (agent.origin === 'remote') {
         return remoteManager.runRemoteAgentTurn({
@@ -179,464 +176,333 @@ export async function createNodeWeareHost({
           messages,
           systemPrompt,
           onDelta,
+          signal,
         });
       }
       if (agent.authStatus !== 'ready') {
         throw new Error(`"${agent.name}" needs login first (${agent.loginCommand || 'configure API key in Agent Manager'}).`);
       }
-      return runProviderTurn({ agent, messages, systemPrompt, onDelta });
+      return runProviderTurn({ agent, messages, systemPrompt, onDelta, signal });
     },
   });
 
-  function buildPairUrl() {
-    return buildPairingUrl({
-      webOrigin: publicOrigin,
-      relayWsUrl: null,
-      roomId: profile.roomId,
-      keyB64: profile.keyB64,
-    });
+  // ---------- Phone bridge ----------
+  const setAwayMode = (enabled) => {
+    patchProfile({ awayMode: enabled });
+    broadcast({ type: 'away.updated', enabled });
+    remoteManager.hostClient?.sendEncrypted({ kind: 'away.mode', enabled, ts: Date.now() }).catch(() => {});
+    return enabled;
+  };
+  const mobileBridge = createMobileBridge({
+    approvalStore,
+    approvalGate,
+    broadcast,
+    getProfile: () => profile,
+    setAwayMode,
+    getLocalAgents: () => localAgents,
+    runAgentTurn: (args) => runProviderTurn(args),
+  });
+
+  async function startHostRoom() {
+    await remoteManager.startHostRoom(relayWsUrl);
+    mobileBridge.attach(remoteManager.hostClient);
   }
 
-  function decidePendingApproval(id, { approved, note = '', broadcastToRoom = true }) {
-    const state = approved ? 'approved' : 'rejected';
-    const updated = approvalStore.resolveItem(id, { state, decisionNote: note || null });
-    broadcastEvent({ type: 'approval.updated', item: updated });
-    if (broadcastToRoom) {
-      remoteManager.hostClient
-        ?.sendEncrypted({
-          kind: 'approval.decision',
-          taskId: id,
-          state,
-          decisionNote: note || null,
-          decidedBy: `host-${profile.deviceId}`,
-          ts: Date.now(),
-        })
-        .catch(() => {});
-    }
-    const waiter = approvalWaiters.get(id);
-    if (waiter) {
-      clearTimeout(waiter.timer);
-      approvalWaiters.delete(id);
-      waiter.resolve({ approved, note: note || '', approvalId: id });
-    }
-    return updated;
+  async function publishAgents(next) {
+    localAgents = restrictRemoteSharing(next);
+    await remoteManager.publishLocalCatalog();
+    broadcast({ type: 'providers.updated', localAgents });
+    return localAgents;
   }
 
-  async function apiHandler(req, res, url) {
-    const { pathname } = url;
+  // ---------- Host context consumed by the route table ----------
+  const pairUrl = () => buildPairingUrl({ webOrigin: publicOrigin, relayWsUrl: null, roomId: profile.roomId, keyB64: profile.keyB64 });
 
-    // 1) Server-Sent Events live stream
-    if (pathname === '/api/events' && req.method === 'GET') {
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-      });
-      res.write(`data: ${JSON.stringify({ type: 'connected', ts: Date.now() })}\n\n`);
-      sseClients.add(res);
-      req.on('close', () => sseClients.delete(res));
-      return true;
-    }
+  async function deviceInfo() {
+    const url = pairUrl();
+    if (qrCache.url !== url) qrCache = { url, dataUrl: await QRCode.toDataURL(url, { width: 360, margin: 1 }) };
+    return {
+      deviceId: profile.deviceId,
+      hostName: profile.hostName,
+      fingerprint: keyFingerprint(profile.keyB64),
+      publicOrigin,
+      mobileUrl: `${publicOrigin}/m/`,
+      pairUrl: url,
+      qrDataUrl: qrCache.dataUrl,
+      awayMode: Boolean(profile.awayMode),
+      tunnel: Boolean(tunnel),
+    };
+  }
 
-    // 2) Full Desktop Bootstrap
-    if (pathname === '/api/bootstrap' && req.method === 'GET') {
-      const pairUrl = buildPairUrl();
-      const qrDataUrl = await QRCode.toDataURL(pairUrl, { width: 180, margin: 1 });
-      return sendJson(res, 200, {
-        ok: true,
-        device: {
-          deviceId: profile.deviceId,
-          hostName: profile.hostName,
-          pairingPin: profile.pairingPin,
-          fingerprint: keyFingerprint(profile.keyB64),
-          publicOrigin,
-          mobileUrl: `${publicOrigin}/app.html`,
-          mobileDemoUrl: `${publicOrigin}/mobile-demo.html`,
-          pairUrl,
-          qrDataUrl,
-          awayMode: Boolean(profile.awayMode),
-        },
+  const ctx = {
+    chatStore,
+    groupRouter,
+    approvalGate,
+
+    async snapshot() {
+      return {
+        device: await deviceInfo(),
         account: getAccount(),
-        localAgents: cachedLocalAgents,
+        localAgents,
         remotePeers: remoteManager.listConnectedRemotePeers(),
         remoteAgents: remoteManager.listPulledRemoteAgents(),
         conversations: chatStore.listConversations(),
+        busyConversations: groupRouter.listBusy(),
         pendingApprovals: approvalStore.list({ kind: 'approval', state: 'pending', limit: 30 }),
+      };
+    },
+
+    setAwayMode: (enabled) => setAwayMode(enabled),
+
+    /** Rotates room id + key: every paired phone / PC is cut off and must re-scan. */
+    async resetPairing() {
+      if (resettingPairing) throw new HttpError(409, 'Pairing reset is already in progress.');
+      resettingPairing = true;
+      try {
+        await Promise.all([mobileBridge.clear(), remoteManager.stopHostRoom(), groupRouter.stopAll()]);
+        approvalGate.cancelAll('Pairing reset; approval canceled');
+        approvalStore.cancelUnfinished('Pairing reset; task canceled');
+        patchProfile({ roomId: generateRoomId(), keyB64: generateSecretKey(), pairingPin: generatePairingPin() });
+        await startHostRoom();
+        const device = await deviceInfo();
+        broadcast({ type: 'device.updated', device });
+        return device;
+      } finally {
+        resettingPairing = false;
+      }
+    },
+
+    rescanAgents: async () => {
+      const scanned = await scanLocalAgents({ sharedIds: profile.sharedAgents });
+      // Re-apply latest sharedIds in case user toggled sharing while scan was in flight.
+      return publishAgents(applySharing(scanned, profile.sharedAgents));
+    },
+
+    async setAgentShared(ref, shared) {
+      const agent = localAgents.find((a) => a.ref === ref);
+      if (!agent) throw new HttpError(404, 'Agent not found.');
+      if (shared && !canShareRemoteAgent(agent)) throw new HttpError(403, 'Remote use is disabled for this tool-capable provider.');
+      const next = new Set(profile.sharedAgents || []);
+      if (shared) next.add(ref);
+      else next.delete(ref);
+      patchProfile({ sharedAgents: Array.from(next) });
+      return publishAgents(applySharing(localAgents, profile.sharedAgents));
+    },
+
+    async saveCustomProvider(input) {
+      let provider;
+      try {
+        provider = persistCustomProvider(input);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      return { provider, localAgents: await publishAgents(await scanLocalAgents({ sharedIds: profile.sharedAgents })) };
+    },
+
+    async deleteCustomProvider(id) {
+      removeCustomProvider(id);
+      return publishAgents(await scanLocalAgents({ sharedIds: profile.sharedAgents }));
+    },
+
+    launchLogin(ref) {
+      const agent = localAgents.find((a) => a.ref === ref);
+      if (!agent?.loginCommand) throw new HttpError(400, 'No CLI login command for this agent.');
+      return launchProviderInteractiveLogin(agent.loginCommand);
+    },
+
+    async signInGh() {
+      const account = await signInWithGhCli().catch((err) => {
+        throw new HttpError(400, `GitHub CLI sign-in failed: ${err.message}`);
       });
-    }
-
-    // 3) Rotate 6-digit pairing PIN
-    if (pathname === '/api/pin/rotate' && req.method === 'POST') {
-      profile = updateProfileFields({ pairingPin: generatePairingPin() });
-      broadcastEvent({ type: 'device.updated', pairingPin: profile.pairingPin });
-      return sendJson(res, 200, { ok: true, pairingPin: profile.pairingPin });
-    }
-
-    // 4) Toggle Away Guard
-    if (pathname === '/api/away' && req.method === 'POST') {
-      const body = await readJson(req);
-      profile = updateProfileFields({ awayMode: Boolean(body.enabled) });
-      broadcastEvent({ type: 'away.updated', enabled: profile.awayMode });
-      remoteManager.hostClient
-        ?.sendEncrypted({ kind: 'away.mode', enabled: profile.awayMode, ts: Date.now() })
-        .catch(() => {});
-      return sendJson(res, 200, { ok: true, awayMode: profile.awayMode });
-    }
-
-    // 5) Local Agent Discovery, Sharing, Custom Provider & Login (t3code style)
-    if (pathname === '/api/providers/scan' && req.method === 'POST') {
-      cachedLocalAgents = await scanLocalAgents();
-      await remoteManager.publishLocalCatalog();
-      broadcastEvent({ type: 'providers.updated', localAgents: cachedLocalAgents });
-      return sendJson(res, 200, { ok: true, localAgents: cachedLocalAgents });
-    }
-
-    if (pathname === '/api/providers/share' && req.method === 'POST') {
-      const body = await readJson(req);
-      const ref = String(body.ref || '');
-      const shared = Boolean(body.shared);
-      const nextSet = new Set(profile.sharedAgents || []);
-      if (shared) nextSet.add(ref);
-      else nextSet.delete(ref);
-      profile = updateProfileFields({ sharedAgents: Array.from(nextSet) });
-      cachedLocalAgents = await scanLocalAgents({ sharedIds: profile.sharedAgents });
-      await remoteManager.publishLocalCatalog();
-      broadcastEvent({ type: 'providers.updated', localAgents: cachedLocalAgents });
-      return sendJson(res, 200, { ok: true, localAgents: cachedLocalAgents });
-    }
-
-    if (pathname === '/api/providers/custom' && req.method === 'POST') {
-      const body = await readJson(req);
-      const saved = saveCustomProvider(body);
-      cachedLocalAgents = await scanLocalAgents();
-      await remoteManager.publishLocalCatalog();
-      broadcastEvent({ type: 'providers.updated', localAgents: cachedLocalAgents });
-      return sendJson(res, 200, { ok: true, provider: saved, localAgents: cachedLocalAgents });
-    }
-
-    if (pathname.startsWith('/api/providers/custom/') && req.method === 'DELETE') {
-      const id = pathname.slice('/api/providers/custom/'.length);
-      deleteCustomProvider(id);
-      cachedLocalAgents = await scanLocalAgents();
-      await remoteManager.publishLocalCatalog();
-      broadcastEvent({ type: 'providers.updated', localAgents: cachedLocalAgents });
-      return sendJson(res, 200, { ok: true, localAgents: cachedLocalAgents });
-    }
-
-    if (pathname === '/api/providers/login' && req.method === 'POST') {
-      const body = await readJson(req);
-      const agent = cachedLocalAgents.find((a) => a.ref === body.ref);
-      if (!agent?.loginCommand) return sendJson(res, 400, { ok: false, error: 'No CLI login command for this agent.' });
-      const resLaunch = launchProviderInteractiveLogin(agent.loginCommand);
-      return sendJson(res, 200, { ok: true, ...resLaunch });
-    }
-
-    // 6) Account Login / Sign-Out
-    if (pathname === '/api/auth/login-gh' && req.method === 'POST') {
-      const account = await signInWithGhCli();
-      broadcastEvent({ type: 'account.updated', account });
-      return sendJson(res, 200, { ok: true, account });
-    }
-
-    if (pathname === '/api/auth/login-local' && req.method === 'POST') {
-      const body = await readJson(req);
-      const account = signInLocalProfile(body.name);
-      broadcastEvent({ type: 'account.updated', account });
-      return sendJson(res, 200, { ok: true, account });
-    }
-
-    if (pathname === '/api/auth/logout' && req.method === 'POST') {
+      broadcast({ type: 'account.updated', account });
+      return account;
+    },
+    signInLocal(name) {
+      let account;
+      try {
+        account = signInLocalProfile(name);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      broadcast({ type: 'account.updated', account });
+      return account;
+    },
+    signOut() {
       signOutAccount();
-      broadcastEvent({ type: 'account.updated', account: null });
-      return sendJson(res, 200, { ok: true });
-    }
+      broadcast({ type: 'account.updated', account: null });
+    },
 
-    // 7) Remote PC Connection & Local 1-PC Demo Remote Peer
-    if (pathname === '/api/remote/connect' && req.method === 'POST') {
-      const body = await readJson(req);
-      const meta = await remoteManager.connectRemotePeer({
-        pairingUrl: body.pairingUrl || null,
-        relayWsUrl: body.relayWsUrl || null,
-        roomId: body.roomId || null,
-        keyB64: body.keyB64 || null,
-        peerDeviceId: body.peerDeviceId || null,
-        hostName: body.hostName || null,
-      });
-      return sendJson(res, 200, {
-        ok: true,
-        peer: meta,
-        remotePeers: remoteManager.listConnectedRemotePeers(),
-        remoteAgents: remoteManager.listPulledRemoteAgents(),
-      });
-    }
-
-    if (pathname === '/api/remote/demo-peer' && req.method === 'POST') {
-      // Spins up a real loopback E2EE Remote PC peer so single-PC users can test pulling a Remote GPU Agent!
-      if (!simRemotePeer) {
-        const simRoom = generateRoomId();
-        const simKey = generateSecretKey();
-        const simProfile = {
-          deviceId: '774-209-881',
-          hostName: 'Remote-GPU-4090 (Demo)',
-          roomId: simRoom,
-          keyB64: simKey,
-        };
-        const simAgents = [
-          {
-            id: 'gpu-reviewer',
-            handle: 'gpu-4090',
-            name: 'Remote GPU Reviewer [Demo]',
-            provider: 'simulator',
-            origin: 'local',
-            hostName: simProfile.hostName,
-            authStatus: 'ready',
-            capabilities: ['gpu.bench', 'security.review'],
-            sharedToRemote: true,
-          },
-        ];
-        simRemotePeer = new RemotePeerManager({
-          profile: simProfile,
-          chatStore: new ChatStore(':memory:'),
-          getLocalAgents: async () => simAgents,
-          runLocalAgentTurn: ({ agent, messages, systemPrompt, onDelta }) =>
-            runProviderTurn({ agent, messages, systemPrompt, onDelta }),
+    async connectRemote(body) {
+      let peer;
+      try {
+        peer = await remoteManager.connectRemotePeer({
+          pairingUrl: body.pairingUrl || null,
+          relayWsUrl: body.relayWsUrl || null,
+          roomId: body.roomId || null,
+          keyB64: body.keyB64 || null,
+          peerDeviceId: body.peerDeviceId || null,
+          hostName: body.hostName || null,
         });
-        await simRemotePeer.startHostRoom(`ws://127.0.0.1:${boundRelayPort}`);
-        await remoteManager.connectRemotePeer({
-          relayWsUrl: `ws://127.0.0.1:${boundRelayPort}`,
-          roomId: simRoom,
-          keyB64: simKey,
-          peerDeviceId: simProfile.deviceId,
-          hostName: simProfile.hostName,
-        });
-        await new Promise((r) => setTimeout(r, 150));
+      } catch (err) {
+        throw new HttpError(400, err.message);
       }
-      return sendJson(res, 200, {
-        ok: true,
-        remotePeers: remoteManager.listConnectedRemotePeers(),
-        remoteAgents: remoteManager.listPulledRemoteAgents(),
-      });
-    }
+      return { peer, remotePeers: remoteManager.listConnectedRemotePeers(), remoteAgents: remoteManager.listPulledRemoteAgents() };
+    },
 
-    if (pathname.startsWith('/api/remote/') && req.method === 'DELETE') {
-      const peerId = decodeURIComponent(pathname.slice('/api/remote/'.length));
-      await remoteManager.disconnectRemotePeer(peerId);
-      return sendJson(res, 200, { ok: true, remotePeers: remoteManager.listConnectedRemotePeers() });
-    }
-
-    // 8) Conversations (DM & Group) + Messages
-    if (pathname === '/api/conversations' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, conversations: chatStore.listConversations() });
-    }
-
-    if (pathname === '/api/conversations/dm' && req.method === 'POST') {
-      const body = await readJson(req);
-      const agent = await resolveAgentByRef(String(body.agentRef || ''));
-      if (!agent) return sendJson(res, 404, { ok: false, error: 'Agent not found.' });
-      const conv = chatStore.getOrCreateDm(agent);
-      broadcastEvent({ type: 'conversation.updated', conversation: conv });
-      return sendJson(res, 200, { ok: true, conversation: conv });
-    }
-
-    if (pathname === '/api/conversations/group' && req.method === 'POST') {
-      const body = await readJson(req);
-      const memberRefs = Array.isArray(body.memberRefs) ? body.memberRefs : [];
-      const members = [];
-      for (const ref of memberRefs) {
-        const a = await resolveAgentByRef(ref);
-        if (a) {
-          members.push({
-            ref: a.ref,
-            handle: a.handle,
-            name: a.name,
-            origin: a.origin,
-            hostName: a.hostName,
-            provider: a.provider,
+    /** Spins up a real loopback E2EE "remote PC" so single-PC users can try remote agents. */
+    async spawnDemoPeer() {
+      if (!demoPeer && !demoPeerPromise) {
+        demoPeerPromise = (async () => {
+          const simProfile = { deviceId: '774-209-881', hostName: 'Remote-GPU-4090 (Demo)', roomId: generateRoomId(), keyB64: generateSecretKey() };
+          const simAgents = [
+            {
+              id: 'gpu-reviewer',
+              handle: 'gpu-4090',
+              name: 'Remote GPU Reviewer [Demo]',
+              provider: 'simulator',
+              origin: 'local',
+              hostName: simProfile.hostName,
+              authStatus: 'ready',
+              capabilities: ['gpu.bench', 'security.review'],
+              sharedToRemote: true,
+            },
+          ];
+          const created = new RemotePeerManager({
+            profile: simProfile,
+            chatStore: new ChatStore(':memory:'),
+            getLocalAgents: async () => simAgents,
+            runLocalAgentTurn: (args) => runProviderTurn(args),
           });
-        }
+          await created.startHostRoom(relayWsUrl);
+          demoPeer = created;
+          await remoteManager.connectRemotePeer({
+            relayWsUrl,
+            roomId: simProfile.roomId,
+            keyB64: simProfile.keyB64,
+            peerDeviceId: simProfile.deviceId,
+            hostName: simProfile.hostName,
+            persist: false,
+          });
+          await new Promise((r) => setTimeout(r, 150));
+        })().finally(() => {
+          demoPeerPromise = null;
+        });
       }
-      const conv = chatStore.createGroup({
-        name: body.name,
-        members,
-        mode: body.mode || 'directed',
-        leadRef: body.leadRef || members[0]?.ref,
-        maxAutoHops: body.maxAutoHops || 3,
-      });
-      broadcastEvent({ type: 'conversation.updated', conversation: conv });
-      return sendJson(res, 200, { ok: true, conversation: conv });
-    }
+      if (demoPeerPromise) await demoPeerPromise;
+      return { remotePeers: remoteManager.listConnectedRemotePeers(), remoteAgents: remoteManager.listPulledRemoteAgents() };
+    },
 
-    const convMatch = pathname.match(/^\/api\/conversations\/([^/]+)$/);
-    if (convMatch && req.method === 'PATCH') {
-      const body = await readJson(req);
-      const conv = chatStore.updateConversation(decodeURIComponent(convMatch[1]), body);
-      broadcastEvent({ type: 'conversation.updated', conversation: conv });
-      return sendJson(res, 200, { ok: true, conversation: conv });
-    }
-    if (convMatch && req.method === 'DELETE') {
-      chatStore.deleteConversation(decodeURIComponent(convMatch[1]));
-      broadcastEvent({ type: 'conversation.deleted', id: decodeURIComponent(convMatch[1]) });
-      return sendJson(res, 200, { ok: true });
-    }
+    async disconnectRemote(peerId) {
+      await remoteManager.disconnectRemotePeer(peerId);
+      return { remotePeers: remoteManager.listConnectedRemotePeers() };
+    },
 
-    const msgMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
-    if (msgMatch && req.method === 'GET') {
-      const cid = decodeURIComponent(msgMatch[1]);
-      return sendJson(res, 200, { ok: true, messages: chatStore.listMessages(cid) });
-    }
-    if (msgMatch && req.method === 'POST') {
-      const cid = decodeURIComponent(msgMatch[1]);
-      const body = await readJson(req);
-      const acct = getAccount();
-      // Execute router asynchronously so HTTP returns quickly while SSE streams deltas live
-      const resultPromise = groupRouter.handleUserMessage({
-        conversationId: cid,
-        content: body.content,
-        senderName: acct?.name || 'You',
-        replyToId: body.replyToId || null,
-      });
-      if (body.wait === true) {
-        const resObj = await resultPromise;
-        return sendJson(res, 200, { ok: true, ...resObj, messages: chatStore.listMessages(cid) });
+    async openDm(agentRef) {
+      const agent = resolveAgent(agentRef);
+      if (!agent) throw new HttpError(404, 'Agent not found.');
+      const conversation = chatStore.getOrCreateDm(agent);
+      broadcast({ type: 'conversation.updated', conversation });
+      return conversation;
+    },
+
+    async createGroup(body) {
+      const refs = Array.isArray(body.memberRefs) ? body.memberRefs : [];
+      const members = refs.map((ref) => resolveAgent(String(ref))).filter(Boolean).map(memberOf);
+      let conversation;
+      try {
+        conversation = chatStore.createGroup({
+          name: body.name,
+          members,
+          mode: body.mode || 'directed',
+          leadRef: body.leadRef || members[0]?.ref,
+          maxAutoHops: body.maxAutoHops || 3,
+        });
+      } catch (err) {
+        throw new HttpError(400, err.message);
       }
-      resultPromise.catch((err) => broadcastEvent({ type: 'error', error: err?.message || String(err) }));
-      return sendJson(res, 202, { ok: true, accepted: true });
-    }
+      broadcast({ type: 'conversation.updated', conversation });
+      return conversation;
+    },
 
-    // 9) Inline Redline Approvals
-    const apprMatch = pathname.match(/^\/api\/approvals\/([^/]+)\/decide$/);
-    if (apprMatch && req.method === 'POST') {
-      const body = await readJson(req);
-      const updated = decidePendingApproval(decodeURIComponent(apprMatch[1]), {
-        approved: Boolean(body.approved),
-        note: body.note || '',
+    updateConversation(id, patch) {
+      if (!chatStore.getConversation(id)) throw new HttpError(404, 'Conversation not found.');
+      const conversation = chatStore.updateConversation(id, patch);
+      broadcast({ type: 'conversation.updated', conversation });
+      return conversation;
+    },
+
+    deleteConversation(id) {
+      groupRouter.stop(id);
+      chatStore.deleteConversation(id);
+      broadcast({ type: 'conversation.deleted', id });
+    },
+
+    sendMessage(conversationId, input) {
+      if (resettingPairing) throw new HttpError(409, 'Pairing reset is in progress.');
+      if (!chatStore.getConversation(conversationId)) throw new HttpError(404, 'Conversation not found.');
+      if (groupRouter.listBusy().includes(conversationId)) throw new HttpError(409, 'Agents are still replying. Stop them first.');
+      if (!String(input.content || '').trim()) throw new HttpError(400, 'Message cannot be empty.');
+      const run = groupRouter.handleUserMessage({
+        conversationId,
+        content: input.content,
+        senderName: getAccount()?.name || 'You',
+        replyToId: input.replyToId || null,
       });
-      return sendJson(res, 200, { ok: true, item: updated });
-    }
+      // HTTP returns right away; progress streams over SSE.
+      run.catch((err) => broadcast({ type: 'error', conversationId, error: err?.message || String(err) }));
+      return run;
+    },
+  };
 
-    return false;
-  }
+  // ---------- Listeners ----------
+  const dispatch = createRouter(buildRoutes(ctx), { onEvents: (req, res) => events.attach(req, res) });
+  const apiHandler = (req, res, url) => {
+    guardAdminRequest(req);
+    return dispatch(req, res, url, sendJson);
+  };
 
-  // Physically isolate Desktop Admin API (127.0.0.1 loopback only) from Public E2EE Relay + Mobile PWA.
   const adminServer = createLocalRelayServer({ host: '127.0.0.1', port, apiHandler, publicOnly: false, onLog });
-  const boundAdmin = await adminServer.start();
-  const boundPort = boundAdmin.port;
+  const boundPort = (await adminServer.start()).port;
 
-  const targetRelayPort = relayPort ?? (port === 0 ? 0 : boundPort + 1);
   const relayServer = createLocalRelayServer({
     host,
-    port: targetRelayPort,
-    apiHandler: null,
+    port: relayPort ?? (port === 0 ? 0 : boundPort + 1),
     publicOnly: true,
     onLog,
   });
-  const boundRelay = await relayServer.start();
-  const boundRelayPort = boundRelay.port;
+  let boundRelayPort;
+  try {
+    boundRelayPort = (await relayServer.start()).port;
+  } catch (err) {
+    await adminServer.stop();
+    chatStore.close();
+    approvalStore.close();
+    throw err;
+  }
 
-  publicOrigin = `http://127.0.0.1:${boundRelayPort}`;
-  profile.relayWsUrl = `ws://127.0.0.1:${boundRelayPort}`;
+  relayWsUrl = `ws://127.0.0.1:${boundRelayPort}`;
+  const exposedOnLan = host === '0.0.0.0' || host === '::';
+  const localFallbackOrigin = `http://${exposedOnLan ? lanAddress() : '127.0.0.1'}:${boundRelayPort}`;
+  publicOrigin = localFallbackOrigin;
+  profile.relayWsUrl = relayWsUrl;
   saveProfile(profile);
 
-  await remoteManager.startHostRoom(`ws://127.0.0.1:${boundRelayPort}`);
-
-  // Bridge Mobile PWA E2EE events (sync snapshots, approvals, away mode, direct task dispatch) with Host!
-  remoteManager.hostClient.on('message', async (payload, envelope) => {
-    if (payload.kind === 'presence' && payload.peer?.agentId && payload.peer.role !== 'mobile' && payload.peer.tool !== 'daemon') {
-      observedPeers.set(payload.peer.agentId, { ...payload.peer, lastSeen: Date.now() });
-    } else if (payload.kind === 'sync.request') {
-      await remoteManager.hostClient
-        ?.sendEncrypted({
-          kind: 'sync.snapshot',
-          peers: Array.from(observedPeers.values()),
-          items: approvalStore.list({ limit: 40 }),
-          awayMode: Boolean(profile.awayMode),
-        })
-        .catch(() => {});
-    } else if (payload.kind === 'approval.decision' && envelope.senderRole === 'mobile' && payload.taskId) {
-      if (approvalWaiters.has(payload.taskId) || approvalStore.get(payload.taskId)?.state === 'pending') {
-        decidePendingApproval(payload.taskId, {
-          approved: payload.state === 'approved',
-          note: payload.decisionNote || '',
-          broadcastToRoom: false,
-        });
-      }
-    } else if (payload.kind === 'away.mode' && envelope.senderRole === 'mobile') {
-      profile = updateProfileFields({ awayMode: Boolean(payload.enabled) });
-      broadcastEvent({ type: 'away.updated', enabled: profile.awayMode });
-    } else if (payload.kind === 'task.submit' && payload.item?.id && payload.item?.targetPeer) {
-      const targetId = String(payload.item.targetPeer);
-      const localAgent = cachedLocalAgents.find(
-        (a) => (a.id === targetId || a.ref === targetId) && a.sharedToRemote && a.authStatus === 'ready',
-      );
-      if (!localAgent) return;
-      approvalStore.upsertItem({
-        id: payload.item.id,
-        kind: 'task',
-        senderId: payload.item.senderId || envelope.senderId,
-        targetPeer: `host-${profile.deviceId}`,
-        title: payload.item.title || `Task for ${localAgent.name}`,
-        riskLevel: payload.item.riskLevel || 'LOW',
-        payload: payload.item.payload || {},
-      });
-      const prompt = String(payload.item.payload?.instructions || payload.item.title || '');
-      const risk = classifyRisk({ command: prompt, action: prompt });
-      if (risk.level === 'HIGH' || risk.level === 'CRITICAL') {
-        const gate = await requestHostApproval({
-          senderId: `host-${profile.deviceId}`,
-          agentName: localAgent.name,
-          hostName: profile.hostName,
-          title: `[${localAgent.name}] ${risk.level} mobile task requires confirmation`,
-          summary: 'Dispatched from paired Mobile PWA.',
-          command: prompt,
-          risk,
-        });
-        if (!gate.approved) {
-          approvalStore.resolveItem(payload.item.id, { state: 'rejected', decisionNote: gate.note || 'Rejected' });
-          await remoteManager.hostClient.sendEncrypted({
-            kind: 'task.update',
-            taskId: payload.item.id,
-            state: 'rejected',
-            decisionNote: gate.note || 'Blocked by approval gate',
-          });
-          return;
-        }
-      }
-      await remoteManager.hostClient.sendEncrypted({
-        kind: 'task.update',
-        taskId: payload.item.id,
-        state: 'running',
-      });
-      try {
-        const output = await runProviderTurn({
-          agent: localAgent,
-          messages: [{ role: 'user', content: prompt }],
-          systemPrompt: `You are ${localAgent.name} on ${profile.hostName}, executing a mobile-dispatched task concisely.`,
-        });
-        approvalStore.resolveItem(payload.item.id, { state: 'completed', result: { output } });
-        await remoteManager.hostClient.sendEncrypted({
-          kind: 'task.update',
-          taskId: payload.item.id,
-          state: 'completed',
-          result: { output },
-        });
-      } catch (err) {
-        approvalStore.resolveItem(payload.item.id, { state: 'failed', decisionNote: err?.message || String(err) });
-        await remoteManager.hostClient.sendEncrypted({
-          kind: 'task.update',
-          taskId: payload.item.id,
-          state: 'failed',
-          decisionNote: err?.message || String(err),
-        });
-      }
-    }
-  });
+  await startHostRoom();
+  remoteManager.restoreSavedPeers();
 
   if (useTunnel) {
     try {
-      // ONLY tunnel the publicOnly relay port — Desktop Admin API stays strictly on 127.0.0.1!
-      tunnel = await startCloudflaredTunnel(boundRelayPort);
+      // Only the public relay port is tunnelled — the admin API never leaves 127.0.0.1.
+      tunnel = await startCloudflaredTunnel(boundRelayPort, {
+        onExit: (code) => {
+          tunnel = null;
+          publicOrigin = localFallbackOrigin;
+          onLog(`[tunnel] cloudflared exited (code=${code}); reverted to ${publicOrigin}`);
+          deviceInfo().then((device) => broadcast({ type: 'device.updated', device })).catch(() => {});
+        },
+      });
       publicOrigin = tunnel.publicUrl;
-      profile = updateProfileFields({ publicUrl: publicOrigin });
+      patchProfile({ publicUrl: publicOrigin });
     } catch (err) {
       onLog(`[tunnel] fallback to local origin: ${err.message}`);
     }
@@ -645,27 +511,23 @@ export async function createNodeWeareHost({
   return {
     port: boundPort,
     relayPort: boundRelayPort,
-    publicOrigin,
-    profile,
+    get publicOrigin() {
+      return publicOrigin;
+    },
+    get profile() {
+      return profile;
+    },
     chatStore,
     approvalStore,
     remoteManager,
     groupRouter,
-    getPairUrl: buildPairUrl,
+    getPairUrl: pairUrl,
     async stop() {
-      for (const [, w] of approvalWaiters) {
-        clearTimeout(w.timer);
-        w.resolve({ approved: false, note: 'Host shutting down' });
-      }
-      approvalWaiters.clear();
-      for (const res of sseClients) {
-        try {
-          res.end();
-        } catch {}
-      }
-      sseClients.clear();
-      if (simRemotePeer) await simRemotePeer.close();
-      await remoteManager.close();
+      approvalGate.close();
+      await Promise.all([mobileBridge.clear(), groupRouter.stopAll(), remoteManager.close()]);
+      approvalStore.cancelUnfinished('Host shut down; unfinished operation canceled');
+      events.close();
+      if (demoPeer) await demoPeer.close();
       if (tunnel) tunnel.stop();
       await relayServer.stop();
       await adminServer.stop();

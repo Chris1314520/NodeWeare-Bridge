@@ -1,0 +1,110 @@
+name: iOS build, simulator tests & screenshots
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'src/crypto.mjs'
+      - 'src/protocol.mjs'
+      - 'src/local-relay.mjs'
+      - 'src/bridge-client.mjs'
+      - 'src/store.mjs'
+      - 'src/util/coalesce.mjs'
+      - 'src/host/mobile-bridge.mjs'
+      - 'src/orchestrator/remote-manager.mjs'
+      - '.github/workflows/ios-check.yml'
+  push:
+    paths:
+      - 'ios/**'
+      - 'src/crypto.mjs'
+      - 'src/protocol.mjs'
+      - 'src/local-relay.mjs'
+      - 'src/bridge-client.mjs'
+      - 'src/store.mjs'
+      - 'src/util/coalesce.mjs'
+      - 'src/host/mobile-bridge.mjs'
+      - 'src/orchestrator/remote-manager.mjs'
+      - '.github/workflows/ios-check.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install Node dependencies for loopback E2EE fixture
+        run: npm ci
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build, run unit + UI tests against fixture, and capture review screenshots
+        run: |
+          set -euo pipefail
+          FIXTURE_LOG="$RUNNER_TEMP/ios-fixture.log"
+          node ios/ci/fixture.mjs > "$FIXTURE_LOG" 2>&1 &
+          FIXTURE_PID=$!
+          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if grep -q "FIXTURE_READY" "$FIXTURE_LOG"; then
+              break
+            fi
+            sleep 0.5
+          done
+          grep -q "FIXTURE_READY" "$FIXTURE_LOG" || { cat "$FIXTURE_LOG"; exit 1; }
+
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          cands = []
+          for rt, devs in data.items():
+              m = re.search(r"SimRuntime\.iOS-(\d+)-(\d+)", rt)
+              if not m: continue
+              ver = (int(m.group(1)), int(m.group(2)))
+              if ver[0] < 17: continue
+              for d in devs:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      non_se = 0 if "SE" in d["name"] else 1
+                      cands.append((ver, non_se, d["name"], d["udid"]))
+          cands.sort(reverse=True)
+          print(cands[0][3])
+          ')
+          echo "Selected iOS Simulator UDID: $DEVICE"
+          rm -rf ios/build/Review.xcresult ios/build/screenshots
+          mkdir -p ios/build
+          # Do NOT pass CODE_SIGNING_ALLOWED=NO: Xcode ad-hoc simulator signing is required for Keychain APIs.
+          xcodebuild -project ios/NodeWeare.xcodeproj \
+            -scheme NodeWeare \
+            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -resultBundlePath ios/build/Review.xcresult \
+            test
+      - name: Export captured iPhone simulator screenshots
+        if: always()
+        run: |
+          if [ -d ios/build/Review.xcresult ]; then
+            mkdir -p ios/build/screenshots
+            xcrun xcresulttool export attachments \
+              --path ios/build/Review.xcresult \
+              --output-path ios/build/screenshots || true
+            ls -la ios/build/screenshots || true
+          fi
+      - name: Upload iOS review screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-review-screenshots
+          path: ios/build/screenshots/
+          if-no-files-found: warn
+      - name: Upload full xcresult test bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcresult
+          path: ios/build/Review.xcresult
+          if-no-files-found: warn

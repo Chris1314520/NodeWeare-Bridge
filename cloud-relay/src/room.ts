@@ -1,18 +1,16 @@
 /**
- * Pure Open-Source Zero-Knowledge Hibernatable E2EE Room + 6-Digit Pairing Directory.
+ * Pure Open-Source Zero-Knowledge Hibernatable E2EE Room.
  *
  * Security invariants:
  * - Zero paywalls or telemetry; MIT open-source self-hostable on Cloudflare Free Tier.
  * - Routes opaque AES-256-GCM ciphertext only; enforces per-room HMAC auth token pinning.
- * - Lightweight sliding-window anti-abuse rate limit (default 120 frames/min per room).
- * - PairDirectory stores ephemeral 5-minute 9-digit Device ID -> Pairing Handshake offers
- *   so two PCs can connect ToDesk-style using Device ID + 6-digit PIN (PIN checked via hash).
+ * - Ephemeral streaming/liveness frames (`eph: 1`) bypass SQLite history writes so token deltas
+ *   never evict catalogs or approvals from offline history.
  */
 import { DurableObject } from 'cloudflare:workers';
 
 export interface Env {
   BRIDGE_ROOM: DurableObjectNamespace;
-  PAIR_DIRECTORY: DurableObjectNamespace;
   RATE_LIMIT_PER_MINUTE?: string;
   ALLOWED_ORIGINS?: string;
 }
@@ -20,93 +18,12 @@ export interface Env {
 const MAX_ENVELOPE_BYTES = 65_536;
 const MAX_HISTORY_ROWS = 48;
 const MAX_SOCKETS_PER_ROOM = 32;
-const PAIR_TTL_MS = 5 * 60_000;
-
-export class PairDirectory extends DurableObject<Env> {
-  private sql: SqlStorage;
-
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    this.sql = ctx.storage.sql;
-    this.ctx.blockConcurrencyWhile(async () => {
-      this.sql.exec(`
-        CREATE TABLE IF NOT EXISTS pair_offers (
-          device_id TEXT PRIMARY KEY,
-          pin_hash TEXT NOT NULL,
-          host_name TEXT NOT NULL,
-          room_id TEXT NOT NULL,
-          expires_at INTEGER NOT NULL
-        );
-      `);
-    });
-  }
-
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const now = Date.now();
-    this.sql.exec('DELETE FROM pair_offers WHERE expires_at < ?', now);
-
-    if (url.pathname.endsWith('/register') && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as {
-        deviceId?: string;
-        pinHash?: string;
-        hostName?: string;
-        roomId?: string;
-      };
-      if (!body.deviceId || !body.pinHash || !body.roomId) {
-        return Response.json({ ok: false, error: 'Missing deviceId, pinHash, or roomId.' }, { status: 400 });
-      }
-      this.sql.exec(
-        `INSERT INTO pair_offers (device_id, pin_hash, host_name, room_id, expires_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(device_id) DO UPDATE SET
-           pin_hash = excluded.pin_hash,
-           host_name = excluded.host_name,
-           room_id = excluded.room_id,
-           expires_at = excluded.expires_at`,
-        body.deviceId,
-        body.pinHash,
-        String(body.hostName || 'Remote PC').slice(0, 64),
-        body.roomId,
-        now + PAIR_TTL_MS,
-      );
-      return Response.json({ ok: true, expiresAt: now + PAIR_TTL_MS });
-    }
-
-    if (url.pathname.endsWith('/lookup') && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as {
-        deviceId?: string;
-        pinHash?: string;
-      };
-      if (!body.deviceId || !body.pinHash) {
-        return Response.json({ ok: false, error: 'Missing deviceId or pinHash.' }, { status: 400 });
-      }
-      const rows = this.sql
-        .exec('SELECT host_name, room_id, pin_hash FROM pair_offers WHERE device_id = ? AND expires_at >= ?', body.deviceId, now)
-        .toArray();
-      if (rows.length === 0) {
-        return Response.json({ ok: false, error: 'Device not online or pairing PIN expired.' }, { status: 404 });
-      }
-      const row = rows[0] as Record<string, unknown>;
-      if (String(row.pin_hash) !== body.pinHash) {
-        return Response.json({ ok: false, error: 'Invalid 6-digit pairing PIN.' }, { status: 403 });
-      }
-      return Response.json({
-        ok: true,
-        deviceId: body.deviceId,
-        hostName: String(row.host_name),
-        roomId: String(row.room_id),
-      });
-    }
-
-    return new Response('Not found', { status: 404 });
-  }
-}
 
 export class BridgeRoom extends DurableObject<Env> {
   private sql: SqlStorage;
   private windowStart = 0;
   private windowCount = 0;
+  private ephCount = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -132,12 +49,17 @@ export class BridgeRoom extends DurableObject<Env> {
     );
   }
 
-  private allowRate(): boolean {
+  private allowRate(isEphemeral: boolean): boolean {
     const limit = Math.max(30, Number(this.env.RATE_LIMIT_PER_MINUTE) || 120);
     const now = Date.now();
     if (now - this.windowStart >= 60_000) {
       this.windowStart = now;
       this.windowCount = 0;
+      this.ephCount = 0;
+    }
+    if (isEphemeral) {
+      this.ephCount += 1;
+      return this.ephCount <= limit * 8;
     }
     this.windowCount += 1;
     return this.windowCount <= limit;
@@ -193,6 +115,7 @@ export class BridgeRoom extends DurableObject<Env> {
       ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
       return;
     }
+    if (frame.type === 'pong') return;
     if (
       frame.type !== 'cipher' ||
       frame.v !== 1 ||
@@ -222,18 +145,21 @@ export class BridgeRoom extends DurableObject<Env> {
       }
     }
 
-    if (!this.allowRate()) {
+    const isEphemeral = frame.eph === 1;
+    if (!this.allowRate(isEphemeral)) {
       ws.send(JSON.stringify({ type: 'rate_limited', error: 'Room message rate limit exceeded; retry shortly.' }));
       return;
     }
 
-    this.sql.exec('INSERT INTO cipher_history (frame, created_at) VALUES (?, ?)', raw, Date.now());
-    this.sql.exec(
-      `DELETE FROM cipher_history WHERE seq NOT IN (
-         SELECT seq FROM cipher_history ORDER BY seq DESC LIMIT ?
-       )`,
-      MAX_HISTORY_ROWS,
-    );
+    if (!isEphemeral) {
+      this.sql.exec('INSERT INTO cipher_history (frame, created_at) VALUES (?, ?)', raw, Date.now());
+      this.sql.exec(
+        `DELETE FROM cipher_history WHERE seq NOT IN (
+           SELECT seq FROM cipher_history ORDER BY seq DESC LIMIT ?
+         )`,
+        MAX_HISTORY_ROWS,
+      );
+    }
 
     for (const peer of this.ctx.getWebSockets()) {
       if (peer !== ws) {

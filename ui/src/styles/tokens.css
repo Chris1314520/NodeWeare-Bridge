@@ -1,0 +1,44 @@
+/* Design tokens — mirrors DESIGN.md. Mobile (mobile/styles/tokens.scss) uses the same values. */
+:root {
+  --paper: #faf8f4;
+  --paper-2: #f3f0e9;
+  --paper-3: #ece7de;
+  --line: #e4ded3;
+  --line-strong: #d6cfc2;
+
+  --ink: #1c1b18;
+  --ink-2: #5f5b53;
+  --ink-3: #8a857b;
+
+  --accent: #2b4fd8;
+  --accent-ink: #1f3cb0;
+  --accent-soft: #e8edfc;
+
+  --redline: #c43d22;
+  --redline-ink: #a3301a;
+  --redline-soft: #fbeae4;
+  --ok: #2e7a4e;
+  --ok-soft: #e3f1e8;
+  --warn: #a86a12;
+  --warn-soft: #f8eedc;
+
+  --r-ctl: 8px;
+  --r-panel: 12px;
+
+  --shadow-float: 0 12px 32px -12px rgb(28 27 24 / 0.22), 0 2px 6px -2px rgb(28 27 24 / 0.08);
+  --shadow-press: 0 1px 0 rgb(28 27 24 / 0.04);
+
+  --font: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Consolas, monospace;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --t-fast: 140ms;
+  --t-mid: 220ms;
+  --t-slow: 420ms;
+
+  --sidebar-w: 272px;
+  /* Movement distances (zeroed under prefers-reduced-motion in base.css) */
+  --rise: 4px;
+  --slide: 24px;
+}

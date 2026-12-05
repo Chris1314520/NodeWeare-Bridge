@@ -1,0 +1,122 @@
+/**
+ * Admin API route table (loopback only). Each handler receives a small context and returns
+ * the JSON body; throwing HttpError maps to a status code. Mutations broadcast SSE events
+ * so every open window (and the paired phone, via the host room) stays in sync.
+ */
+import { HttpError, readJson } from './http.mjs';
+
+/** @param {object} host  the context object assembled in host-server.mjs */
+export function buildRoutes(host) {
+  const ok = (data = {}) => ({ ok: true, ...data });
+
+  return [
+    // ---------- Snapshot ----------
+    ['GET', '/api/bootstrap', async () => ok(await host.snapshot())],
+
+    // ---------- Device & security ----------
+    ['POST', '/api/away', async ({ body }) => ok({ awayMode: host.setAwayMode(Boolean((await body()).enabled)) })],
+    ['POST', '/api/pairing/reset', async () => ok({ device: await host.resetPairing() })],
+
+    // ---------- Local agents ----------
+    ['POST', '/api/providers/scan', async () => ok({ localAgents: await host.rescanAgents() })],
+    [
+      'POST',
+      '/api/providers/share',
+      async ({ body }) => {
+        const { ref, shared } = await body();
+        return ok({ localAgents: await host.setAgentShared(String(ref || ''), Boolean(shared)) });
+      },
+    ],
+    ['POST', '/api/providers/custom', async ({ body }) => ok(await host.saveCustomProvider(await body()))],
+    ['DELETE', /^\/api\/providers\/custom\/([^/]+)$/, async ({ params }) => ok({ localAgents: await host.deleteCustomProvider(params[0]) })],
+    ['POST', '/api/providers/login', async ({ body }) => ok(host.launchLogin(String((await body()).ref || '')))],
+
+    // ---------- Account ----------
+    ['POST', '/api/auth/login-gh', async () => ok({ account: await host.signInGh() })],
+    ['POST', '/api/auth/login-local', async ({ body }) => ok({ account: host.signInLocal((await body()).name) })],
+    [
+      'POST',
+      '/api/auth/logout',
+      async () => {
+        host.signOut();
+        return ok();
+      },
+    ],
+
+    // ---------- Remote PCs ----------
+    ['POST', '/api/remote/connect', async ({ body }) => ok(await host.connectRemote(await body()))],
+    ['POST', '/api/remote/demo-peer', async () => ok(await host.spawnDemoPeer())],
+    ['DELETE', /^\/api\/remote\/([^/]+)$/, async ({ params }) => ok(await host.disconnectRemote(params[0]))],
+
+    // ---------- Conversations ----------
+    ['GET', '/api/conversations', async () => ok({ conversations: host.chatStore.listConversations() })],
+    ['POST', '/api/conversations/dm', async ({ body }) => ok({ conversation: await host.openDm(String((await body()).agentRef || '')) })],
+    ['POST', '/api/conversations/group', async ({ body }) => ok({ conversation: await host.createGroup(await body()) })],
+    ['PATCH', /^\/api\/conversations\/([^/]+)$/, async ({ params, body }) => ok({ conversation: host.updateConversation(params[0], await body()) })],
+    [
+      'DELETE',
+      /^\/api\/conversations\/([^/]+)$/,
+      async ({ params }) => {
+        host.deleteConversation(params[0]);
+        return ok();
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/conversations\/([^/]+)\/messages$/,
+      async ({ params, url }) => ok({ messages: host.chatStore.listMessages(params[0], Number(url.searchParams.get('limit')) || 200) }),
+    ],
+    [
+      'POST',
+      /^\/api\/conversations\/([^/]+)\/messages$/,
+      async ({ params, body }) => {
+        const input = await body();
+        const run = host.sendMessage(params[0], input);
+        if (input.wait === true) return ok({ ...(await run), messages: host.chatStore.listMessages(params[0]) });
+        return { status: 202, body: ok({ accepted: true }) };
+      },
+    ],
+    ['POST', /^\/api\/conversations\/([^/]+)\/stop$/, async ({ params }) => ok({ stopped: host.groupRouter.stop(params[0]) })],
+
+    // ---------- Redline approvals ----------
+    [
+      'POST',
+      /^\/api\/approvals\/([^/]+)\/decide$/,
+      async ({ params, body }) => {
+        const { approved, note } = await body();
+        if (!host.approvalGate.isPending(params[0])) throw new HttpError(409, 'Approval already decided or expired.');
+        return ok({ item: host.approvalGate.decide(params[0], { approved: Boolean(approved), note: note || '' }) });
+      },
+    ],
+  ];
+}
+
+/** Turns the route table into a `(req, res, url) => handled` function. */
+export function createRouter(routes, { onEvents }) {
+  return async function dispatch(req, res, url, send) {
+    if (url.pathname === '/api/events' && req.method === 'GET') {
+      onEvents(req, res);
+      return true;
+    }
+    for (const [method, pattern, handler] of routes) {
+      if (method !== req.method) continue;
+      let params = [];
+      if (typeof pattern === 'string') {
+        if (pattern !== url.pathname) continue;
+      } else {
+        const m = url.pathname.match(pattern);
+        if (!m) continue;
+        try {
+          params = m.slice(1).map((p) => decodeURIComponent(p));
+        } catch {
+          throw new HttpError(400, 'Malformed URL path encoding.');
+        }
+      }
+      const result = await handler({ req, url, params, body: () => readJson(req) });
+      if (result && typeof result.status === 'number' && 'body' in result) send(res, result.status, result.body);
+      else send(res, 200, result);
+      return true;
+    }
+    return false;
+  };
+}

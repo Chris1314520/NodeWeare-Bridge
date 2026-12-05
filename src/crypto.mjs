@@ -142,11 +142,17 @@ export function buildPairingUrl({ webOrigin, relayWsUrl, roomId, keyB64 }) {
   if (relayWsUrl) {
     hashParams.set('relay', relayWsUrl);
   }
-  return `${cleanOrigin}/app.html#${hashParams.toString()}`;
+  // Keep the existing pairing URL format for the native client and legacy builds.
+  return `${cleanOrigin}/m/#${hashParams.toString()}`;
 }
+
+const ROOM_ID_RE = /^nw_[A-Za-z0-9_-]{8,64}$/;
 
 export function parsePairingUrl(urlStr) {
   const parsed = new URL(urlStr);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Pairing URL must use http or https.');
+  }
   const hash = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
   const params = new URLSearchParams(hash);
   const roomId = params.get('room');
@@ -154,6 +160,15 @@ export function parsePairingUrl(urlStr) {
   const relayWsUrl = params.get('relay') || null;
   if (!roomId || !keyB64) {
     throw new Error('Pairing URL missing room or key in fragment.');
+  }
+  if (!ROOM_ID_RE.test(roomId)) {
+    throw new Error('Pairing URL contains an invalid room ID.');
+  }
+  if (relayWsUrl) {
+    const relayParsed = new URL(relayWsUrl);
+    if (relayParsed.protocol !== 'ws:' && relayParsed.protocol !== 'wss:') {
+      throw new Error('Relay URL must use ws or wss.');
+    }
   }
   keyFingerprint(keyB64); // validates 32-byte key
   return { roomId, keyB64, relayWsUrl };

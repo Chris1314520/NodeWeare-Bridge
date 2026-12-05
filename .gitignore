@@ -2,6 +2,9 @@ node_modules/
 ui/node_modules/
 cloud-relay/node_modules/
 web-dist/
+mobile/node_modules/
+mobile/dist/
+mobile/unpackage/
 .nw-bridge/
 *.sqlite3
 *.sqlite3-wal
@@ -11,3 +14,12 @@ cloud-relay/dist/
 .env
 .env.local
 *.log
+dist/
+ios/NodeWeare.xcodeproj/
+ios/DerivedData/
+ios/build/
+**/xcuserdata/
+*.xcuserstate
+*.ipa
+*.mobileprovision
+*.p12

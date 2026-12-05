@@ -4,9 +4,59 @@
  * and EPIPE guards (pattern studied from OpenMausBot/server/group-exec.ts).
  */
 import { execFile, spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import { dirname, extname, resolve } from 'node:path';
 import { loadCustomProviders } from './scanner.mjs';
 
 const MAX_OUTPUT_BYTES = 1024 * 1024;
+const HTTP_TIMEOUT_MS = 300_000;
+const NPM_SHIM_TARGET_RE = /"%~?dp0%\\([^"]+)"\s*%\*/i;
+const DEFAULT_CLI_CWD = () => (process.versions?.electron ? os.homedir() : process.cwd());
+
+function buildHttpSignal(signal, timeoutMs = HTTP_TIMEOUT_MS) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/**
+ * Resolves a CLI path into something `spawn(..., { shell: false })` can actually execute.
+ *
+ * On Windows `where claude` returns the extension-less npm shell shim first (ENOENT), and `.cmd`
+ * shims throw EINVAL since Node's CVE-2024-27980 fix. Instead of routing user prompts through
+ * cmd.exe (injection-prone), we read the npm shim and spawn its real target directly:
+ * a native `.exe`, or `node <script.js>`.
+ */
+export function resolveSpawnTarget(binaryPath) {
+  if (process.platform !== 'win32' || !binaryPath) return { command: binaryPath, prefixArgs: [] };
+  const ext = extname(binaryPath).toLowerCase();
+  if (ext === '.exe') return { command: binaryPath, prefixArgs: [] };
+  if (ext === '.ps1') {
+    return { command: 'powershell.exe', prefixArgs: ['-NoProfile', '-File', binaryPath] };
+  }
+
+  const shim = ext === '.cmd' ? binaryPath : `${binaryPath}.cmd`;
+  if (existsSync(shim)) {
+    const match = readFileSync(shim, 'utf8').match(NPM_SHIM_TARGET_RE);
+    if (match) {
+      const target = resolve(dirname(shim), match[1]);
+      if (existsSync(target)) {
+        if (/\.(c|m)?js$/i.test(target)) {
+          // Inside Electron (NodeWeare.exe), process.execPath is Electron — without ELECTRON_RUN_AS_NODE=1
+          // spawning it launches a second GUI window that immediately exits on single-instance lock!
+          return process.versions?.electron
+            ? { command: process.execPath, prefixArgs: [target], envPatch: { ELECTRON_RUN_AS_NODE: '1' } }
+            : { command: process.execPath, prefixArgs: [target] };
+        }
+        return { command: target, prefixArgs: [] };
+      }
+    }
+  }
+  for (const candidate of [`${binaryPath}.exe`, binaryPath]) {
+    if (existsSync(candidate) && extname(candidate)) return { command: candidate, prefixArgs: [] };
+  }
+  throw new Error(`Cannot launch "${binaryPath}" on Windows (unrecognized npm shim).`);
+}
 
 export function killProcessTree(child) {
   if (!child || !child.pid) return;
@@ -36,20 +86,38 @@ function buildCliPrompt(messages, systemPrompt) {
   return parts.join('\n\n');
 }
 
-function runStreamingCli(command, args, { cwd = process.cwd(), timeoutMs = 120_000, onDelta = () => {}, signal } = {}) {
+/**
+ * Runs an agent CLI and streams stdout. When `stdinText` is given the prompt is piped through stdin,
+ * which avoids the ~32 KiB Windows command-line limit and any argv quoting issues.
+ */
+function runStreamingCli(
+  command,
+  args,
+  { cwd = DEFAULT_CLI_CWD(), timeoutMs = 300_000, onDelta = () => {}, signal, stdinText = null } = {},
+) {
   return new Promise((resolveRun, rejectRun) => {
-    const isWinPs1 = process.platform === 'win32' && command.toLowerCase().endsWith('.ps1');
-    const spawnCmd = isWinPs1 ? 'powershell.exe' : command;
-    const spawnArgs = isWinPs1 ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', command, ...args] : args;
-    const child = spawn(spawnCmd, spawnArgs, {
+    if (signal?.aborted) return rejectRun(new Error('Agent turn aborted by user.'));
+    let target;
+    try {
+      target = resolveSpawnTarget(command);
+    } catch (err) {
+      return rejectRun(err);
+    }
+    const child = spawn(target.command, [...target.prefixArgs, ...args], {
       cwd,
+      env: target.envPatch ? { ...process.env, ...target.envPatch } : process.env,
       shell: false,
       detached: process.platform !== 'win32',
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [stdinText === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
+    if (stdinText !== null) {
+      child.stdin.on('error', () => {}); // EPIPE when the CLI exits early
+      child.stdin.end(stdinText, 'utf8');
+    }
 
     let stdout = '';
+    let stdoutBytes = 0;
     let stderr = '';
     let settled = false;
 
@@ -76,7 +144,9 @@ function runStreamingCli(command, args, { cwd = process.cwd(), timeoutMs = 120_0
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      if (stdout.length + chunk.length > MAX_OUTPUT_BYTES) {
+      if (settled) return;
+      stdoutBytes += Buffer.byteLength(chunk, 'utf8');
+      if (stdoutBytes > MAX_OUTPUT_BYTES) {
         killProcessTree(child);
         return finish(new Error('Agent CLI exceeded 1 MiB output limit.'));
       }
@@ -84,14 +154,14 @@ function runStreamingCli(command, args, { cwd = process.cwd(), timeoutMs = 120_0
       onDelta(chunk);
     });
     child.stderr.on('data', (chunk) => {
-      if (stderr.length < 16_384) stderr += chunk;
+      if (stderr.length < 16_384) stderr += chunk.slice(0, 16_384 - stderr.length);
     });
     child.on('error', (err) => finish(err));
-    child.on('close', (code) => {
-      if (code === 0 || stdout.trim().length > 0) {
+    child.on('close', (code, signalName) => {
+      if (code === 0) {
         finish(null, stdout.trim() || '(No output)');
       } else {
-        finish(new Error(`${command} exited with code ${code}: ${stderr.trim().slice(0, 400)}`));
+        finish(new Error(`${command} exited with ${signalName ? `signal ${signalName}` : `code ${code}`}: ${stderr.trim().slice(0, 400)}`));
       }
     });
   });
@@ -115,7 +185,7 @@ async function runOpenAiCompatTurn({ baseUrl, apiKey, model, messages, systemPro
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
     body: JSON.stringify({ model, messages: payloadMessages, stream: true }),
-    signal,
+    signal: buildHttpSignal(signal),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -126,38 +196,49 @@ async function runOpenAiCompatTurn({ baseUrl, apiKey, model, messages, systemPro
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
     const json = await res.json();
-    const full = json?.choices?.[0]?.message?.content || '';
+    const full = String(json?.choices?.[0]?.message?.content || '').slice(0, MAX_OUTPUT_BYTES);
     if (full) onDelta(full);
     return full;
   }
 
   let fullText = '';
+  let totalBytes = 0;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() || '';
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const dataStr = trimmed.slice(5).trim();
-      if (dataStr === '[DONE]') continue;
-      try {
-        const parsed = JSON.parse(dataStr);
-        const delta = parsed?.choices?.[0]?.delta?.content || '';
-        if (delta) {
-          fullText += delta;
-          onDelta(delta);
-        }
-      } catch {
-        // ignore keepalive comments
+  const consumeLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const dataStr = trimmed.slice(5).trim();
+    if (dataStr === '[DONE]') return;
+    try {
+      const parsed = JSON.parse(dataStr);
+      const delta = parsed?.choices?.[0]?.delta?.content || '';
+      if (delta) {
+        totalBytes += Buffer.byteLength(delta, 'utf8');
+        if (totalBytes > MAX_OUTPUT_BYTES) throw new Error('Provider exceeded 1 MiB output limit.');
+        fullText += delta;
+        onDelta(delta);
       }
+    } catch (err) {
+      if (err?.message?.includes('output limit')) throw err;
     }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) consumeLine(line);
+    }
+    buf += decoder.decode();
+    if (buf.trim()) consumeLine(buf);
+  } finally {
+    await reader.cancel().catch(() => {});
   }
   return fullText.trim();
 }
@@ -166,44 +247,59 @@ async function runOllamaTurn({ model, messages, systemPrompt, onDelta, signal })
   const payloadMessages = [];
   if (systemPrompt) payloadMessages.push({ role: 'system', content: systemPrompt });
   for (const m of messages.slice(-20)) {
-    payloadMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content });
+    payloadMessages.push({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.name && m.role !== 'assistant' ? `[${m.name}]: ${m.content}` : m.content,
+    });
   }
-  const res = await fetch('http://127.0.0.1:11434/api/chat', {
+  const ollamaBase = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+  const ollamaUrl = ollamaBase.startsWith('http') ? `${ollamaBase}/api/chat` : `http://${ollamaBase}/api/chat`;
+  const res = await fetch(ollamaUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, messages: payloadMessages, stream: true }),
-    signal,
+    signal: buildHttpSignal(signal),
   });
   if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
 
   let full = '';
+  let totalBytes = 0;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() || '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const chunk = JSON.parse(line);
-        const delta = chunk?.message?.content || '';
-        if (delta) {
-          full += delta;
-          onDelta(delta);
-        }
-      } catch {
-        // ignore
+  const consumeLine = (line) => {
+    if (!line.trim()) return;
+    try {
+      const chunk = JSON.parse(line);
+      const delta = chunk?.message?.content || '';
+      if (delta) {
+        totalBytes += Buffer.byteLength(delta, 'utf8');
+        if (totalBytes > MAX_OUTPUT_BYTES) throw new Error('Ollama exceeded 1 MiB output limit.');
+        full += delta;
+        onDelta(delta);
       }
+    } catch (err) {
+      if (err?.message?.includes('output limit')) throw err;
     }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) consumeLine(line);
+    }
+    buf += decoder.decode();
+    if (buf.trim()) consumeLine(buf);
+  } finally {
+    await reader.cancel().catch(() => {});
   }
   return full.trim();
 }
 
-async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta }) {
+async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal }) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const isCoordinator = systemPrompt?.includes('TEAM COORDINATOR');
   let reply;
@@ -219,19 +315,20 @@ async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta }) {
     reply = `[Simulated · ${agent.name}] 已在 ${agent.hostName || '本机'} 收到任务：「${lastUser.slice(0, 120)}」。本地测试链路通畅（接入真实 Claude/Codex/API 后此处将输出真实流式结果）。`;
   }
 
-  for (const part of reply.match(/.{1,12}/g) || [reply]) {
+  for (const part of reply.match(/.{1,12}/gs) || [reply]) {
+    if (signal?.aborted) throw new Error('Agent turn aborted by user.');
     onDelta(part);
     await new Promise((r) => setTimeout(r, 15));
   }
   return reply;
 }
 
-export async function runProviderTurn({ agent, messages, systemPrompt = '', cwd = process.cwd(), onDelta = () => {}, signal }) {
+export async function runProviderTurn({ agent, messages, systemPrompt = '', cwd = DEFAULT_CLI_CWD(), onDelta = () => {}, signal }) {
   if (!agent) throw new Error('Agent definition is required.');
 
   switch (agent.provider) {
     case 'simulator':
-      return runSimulatorTurn({ agent, messages, systemPrompt, onDelta });
+      return runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal });
 
     case 'openai-compat': {
       const stored = loadCustomProviders().find((p) => p.id === agent.id);
@@ -251,19 +348,25 @@ export async function runProviderTurn({ agent, messages, systemPrompt = '', cwd 
       if (!agent.model) throw new Error('No Ollama model downloaded. Run `ollama pull qwen2.5-coder` first.');
       return runOllamaTurn({ model: agent.model, messages, systemPrompt, onDelta, signal });
 
+    // Prompts go through stdin for CLIs that support it (no argv length / quoting limits).
     case 'claude': {
       const prompt = buildCliPrompt(messages, systemPrompt);
-      return runStreamingCli(agent.binaryPath || 'claude', ['-p', prompt, '--output-format', 'text'], { cwd, onDelta, signal });
+      return runStreamingCli(agent.binaryPath || 'claude', ['-p', '--output-format', 'text'], {
+        cwd,
+        onDelta,
+        signal,
+        stdinText: prompt,
+      });
     }
 
     case 'codex': {
       const prompt = buildCliPrompt(messages, systemPrompt);
-      return runStreamingCli(agent.binaryPath || 'codex', ['exec', prompt], { cwd, onDelta, signal });
+      return runStreamingCli(agent.binaryPath || 'codex', ['exec', '-'], { cwd, onDelta, signal, stdinText: prompt });
     }
 
     case 'gemini': {
       const prompt = buildCliPrompt(messages, systemPrompt);
-      return runStreamingCli(agent.binaryPath || 'gemini', ['-p', prompt], { cwd, onDelta, signal });
+      return runStreamingCli(agent.binaryPath || 'gemini', [], { cwd, onDelta, signal, stdinText: prompt });
     }
 
     case 'pi': {
@@ -290,7 +393,7 @@ export function launchProviderInteractiveLogin(loginCommand) {
     throw new Error('Unsafe or empty login command.');
   }
   if (process.platform === 'win32') {
-    spawn('cmd.exe', ['/c', 'start', 'cmd.exe', '/k', loginCommand], { detached: true, stdio: 'ignore' }).unref();
+    spawn('cmd.exe', ['/c', 'start', '', 'cmd.exe', '/k', loginCommand], { detached: true, stdio: 'ignore' }).unref();
     return { launched: true, command: loginCommand };
   }
   return { launched: false, command: loginCommand, hint: `Run "${loginCommand}" in your terminal.` };

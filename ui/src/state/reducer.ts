@@ -1,0 +1,191 @@
+/**
+ * Single source of truth for the workspace. Pure reducer: server snapshots and SSE events
+ * both funnel through here, so the UI can never drift from what the host broadcast.
+ */
+import type { AccountInfo, AgentInfo, ApprovalItem, Bootstrap, ChatMessage, Conversation, DeviceInfo, RemotePeerInfo } from '../types';
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: 'info' | 'error';
+}
+
+export interface State {
+  ready: boolean;
+  online: boolean;
+  device: DeviceInfo | null;
+  account: AccountInfo | null;
+  localAgents: AgentInfo[];
+  remotePeers: RemotePeerInfo[];
+  remoteAgents: AgentInfo[];
+  conversations: Conversation[];
+  busy: Record<string, true>;
+  messages: Record<string, ChatMessage[]>;
+  approvals: ApprovalItem[];
+  /** Recently decided approvals, kept briefly so their card can animate out. */
+  settling: Record<string, 'approved' | 'rejected'>;
+  activeId: string | null;
+  toasts: Toast[];
+}
+
+export const initialState: State = {
+  ready: false,
+  online: true,
+  device: null,
+  account: null,
+  localAgents: [],
+  remotePeers: [],
+  remoteAgents: [],
+  conversations: [],
+  busy: {},
+  messages: {},
+  approvals: [],
+  settling: {},
+  activeId: null,
+  toasts: [],
+};
+
+export type Action =
+  | { type: 'bootstrap'; data: Bootstrap }
+  | { type: 'online'; online: boolean }
+  | { type: 'select'; id: string | null }
+  | { type: 'messages'; id: string; messages: ChatMessage[] }
+  | { type: 'toast'; toast: Toast }
+  | { type: 'toast.dismiss'; id: number }
+  | { type: 'approval.settled'; id: string }
+  | { type: 'event'; evt: any };
+
+function upsertMessage(list: ChatMessage[] = [], msg: ChatMessage) {
+  const idx = list.findIndex((m) => m.id === msg.id);
+  if (idx === -1) return [...list, msg];
+  const next = list.slice();
+  next[idx] = msg;
+  return next;
+}
+
+function touchConversation(conversations: Conversation[], id: string) {
+  const conv = conversations.find((c) => c.id === id);
+  if (!conv) return conversations;
+  return [{ ...conv, updatedAt: Date.now() }, ...conversations.filter((c) => c.id !== id)];
+}
+
+function applyEvent(state: State, evt: any): State {
+  switch (evt.type) {
+    case 'providers.updated':
+      return { ...state, localAgents: evt.localAgents || [] };
+    case 'peers.updated':
+      return { ...state, remotePeers: evt.remotePeers || [], remoteAgents: evt.remoteAgents || [] };
+    case 'account.updated':
+      return { ...state, account: evt.account };
+    case 'device.updated':
+      return { ...state, device: evt.device || state.device };
+    case 'away.updated':
+      return state.device ? { ...state, device: { ...state.device, awayMode: Boolean(evt.enabled) } } : state;
+    case 'conversation.updated':
+      return { ...state, conversations: [evt.conversation, ...state.conversations.filter((c) => c.id !== evt.conversation.id)] };
+    case 'conversation.deleted': {
+      const { [evt.id]: _gone, ...messages } = state.messages;
+      return {
+        ...state,
+        messages,
+        conversations: state.conversations.filter((c) => c.id !== evt.id),
+        activeId: state.activeId === evt.id ? null : state.activeId,
+      };
+    }
+    case 'conversation.busy': {
+      const busy = { ...state.busy };
+      if (evt.busy) busy[evt.conversationId] = true;
+      else delete busy[evt.conversationId];
+      return { ...state, busy };
+    }
+    case 'message.created': {
+      const m: ChatMessage = evt.message;
+      if (!state.messages[m.conversationId]) return { ...state, conversations: touchConversation(state.conversations, m.conversationId) };
+      return {
+        ...state,
+        messages: { ...state.messages, [m.conversationId]: upsertMessage(state.messages[m.conversationId], m) },
+        conversations: touchConversation(state.conversations, m.conversationId),
+      };
+    }
+    case 'message.updated': {
+      const m: ChatMessage = evt.message;
+      if (!m || !state.messages[m.conversationId]) return state;
+      return { ...state, messages: { ...state.messages, [m.conversationId]: upsertMessage(state.messages[m.conversationId], m) } };
+    }
+    case 'message.delta': {
+      const list = state.messages[evt.conversationId];
+      if (!list) return state;
+      const idx = list.findIndex((m) => m.id === evt.messageId);
+      if (idx === -1 || list[idx].status !== 'streaming') return state;
+      const next = list.slice();
+      next[idx] = { ...next[idx], content: next[idx].content + evt.delta, status: 'streaming' };
+      return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
+    }
+    case 'approval.created':
+      return { ...state, approvals: [...state.approvals.filter((a) => a.id !== evt.item.id), evt.item] };
+    case 'approval.updated': {
+      if (!state.approvals.some((a) => a.id === evt.item.id)) return state;
+      return { ...state, settling: { ...state.settling, [evt.item.id]: evt.item.state === 'approved' ? 'approved' : 'rejected' } };
+    }
+    default:
+      return state;
+  }
+}
+
+export function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case 'bootstrap': {
+      const d = action.data;
+      const busy: Record<string, true> = {};
+      for (const id of d.busyConversations || []) busy[id] = true;
+      const activeId = state.activeId && d.conversations.some((c) => c.id === state.activeId) ? state.activeId : null;
+      return {
+        ...state,
+        ready: true,
+        device: d.device,
+        account: d.account,
+        localAgents: d.localAgents || [],
+        remotePeers: d.remotePeers || [],
+        remoteAgents: d.remoteAgents || [],
+        conversations: d.conversations || [],
+        approvals: (d.pendingApprovals || []).slice().reverse(),
+        settling: {},
+        busy,
+        activeId,
+      };
+    }
+    case 'online':
+      return { ...state, online: action.online };
+    case 'select':
+      if (!action.id || state.messages[action.id]) return { ...state, activeId: action.id };
+      return { ...state, activeId: action.id, messages: { ...state.messages, [action.id]: [] } };
+    case 'messages': {
+      // Merge, don't replace: keep live streamed content for in-flight rows and SSE messages that arrived mid-fetch.
+      const existingById = new Map((state.messages[action.id] || []).map((m) => [m.id, m]));
+      const fetchedIds = new Set<string>();
+      const normalized = action.messages.map((m) => {
+        fetchedIds.add(m.id);
+        const cur = existingById.get(m.id);
+        if (cur && m.status === 'streaming' && cur.status === 'streaming' && cur.content.length > m.content.length) {
+          return cur;
+        }
+        return m;
+      });
+      const liveOnly = (state.messages[action.id] || []).filter((m) => !fetchedIds.has(m.id));
+      const merged = [...normalized, ...liveOnly].sort((x, y) => x.createdAt - y.createdAt);
+      return { ...state, messages: { ...state.messages, [action.id]: merged } };
+    }
+    case 'toast':
+      return { ...state, toasts: [...state.toasts.slice(-2), action.toast] };
+    case 'toast.dismiss':
+      return { ...state, toasts: state.toasts.filter((t) => t.id !== action.id) };
+    case 'approval.settled': {
+      const { [action.id]: _done, ...settling } = state.settling;
+      return { ...state, settling, approvals: state.approvals.filter((a) => a.id !== action.id) };
+    }
+    case 'event':
+      return applyEvent(state, action.evt);
+    default:
+      return state;
+  }
+}

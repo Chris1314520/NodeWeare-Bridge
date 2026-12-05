@@ -1,14 +1,13 @@
 export interface DeviceInfo {
   deviceId: string;
   hostName: string;
-  pairingPin: string;
   fingerprint: string;
   publicOrigin: string;
-  mobileUrl?: string;
-  mobileDemoUrl?: string;
+  mobileUrl: string;
   pairUrl: string;
   qrDataUrl: string;
   awayMode: boolean;
+  tunnel: boolean;
 }
 
 export interface AccountInfo {
@@ -17,6 +16,8 @@ export interface AccountInfo {
   name: string;
   avatarUrl: string | null;
 }
+
+export type AuthStatus = 'ready' | 'needs_login' | 'not_installed' | 'unsupported';
 
 export interface AgentInfo {
   ref: string;
@@ -29,13 +30,14 @@ export interface AgentInfo {
   hostName: string;
   peerDeviceId?: string;
   installed?: boolean;
-  authStatus: 'ready' | 'needs_login' | 'not_installed';
+  authStatus: AuthStatus;
   authSource?: string | null;
   maskedHint?: string | null;
   loginCommand?: string | null;
   model?: string | null;
   capabilities: string[];
   sharedToRemote?: boolean;
+  remoteShareAllowed?: boolean;
 }
 
 export interface RemotePeerInfo {
@@ -56,17 +58,21 @@ export interface ConversationMember {
   provider: string;
 }
 
+export type GroupMode = 'directed' | 'coordinator' | 'handoff';
+
 export interface Conversation {
   id: string;
   kind: 'dm' | 'group';
   name: string;
-  mode: 'directed' | 'coordinator' | 'handoff';
+  mode: GroupMode;
   leadRef: string | null;
   maxAutoHops: number;
   members: ConversationMember[];
   unread: boolean;
   updatedAt: number;
 }
+
+export type MessageStatus = 'streaming' | 'done' | 'error' | 'awaiting_approval' | 'blocked' | 'stopped';
 
 export interface ChatMessage {
   id: string;
@@ -76,24 +82,38 @@ export interface ChatMessage {
   senderName: string;
   replyToId: string | null;
   content: string;
-  status: 'streaming' | 'done' | 'error' | 'awaiting_approval';
+  status: MessageStatus;
   hopCount: number;
   approvalId: string | null;
   createdAt: number;
 }
 
+export type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
 export interface ApprovalItem {
   id: string;
   title: string;
-  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  riskLevel: RiskLevel;
   state: string;
+  createdAt: number;
   decisionNote?: string | null;
   payload: {
-    conversationId?: string;
+    conversationId?: string | null;
     agentName?: string;
     host?: string;
     command?: string;
     summary?: string;
-    risk?: { reasons?: Array<{ label: string; labelZh?: string }> };
+    risk?: { reasons?: Array<{ label: string; labelZh?: string; matched?: string }> };
   };
+}
+
+export interface Bootstrap {
+  device: DeviceInfo;
+  account: AccountInfo | null;
+  localAgents: AgentInfo[];
+  remotePeers: RemotePeerInfo[];
+  remoteAgents: AgentInfo[];
+  conversations: Conversation[];
+  busyConversations: string[];
+  pendingApprovals: ApprovalItem[];
 }

@@ -19,6 +19,7 @@ const VALID_MSG_TYPES = new Set([
   'chat.turn.request',
   'chat.turn.delta',
   'chat.turn.done',
+  'chat.turn.cancel',
   'approval.request',
   'approval.decision',
   'task.submit',
@@ -28,6 +29,27 @@ const VALID_MSG_TYPES = new Set([
   'sync.request',
   'sync.snapshot',
 ]);
+
+/**
+ * Payload kinds that are pure streaming / liveness noise. Senders mark these envelopes with a
+ * plaintext `eph: 1` hint so relays forward them live but never store them in replay history
+ * (otherwise token deltas evict approvals and catalogs from the 64-frame offline buffer).
+ */
+export const EPHEMERAL_KINDS = new Set(['chat.turn.delta', 'presence', 'sync.request']);
+
+/**
+ * Kinds that make a host DO something (run an agent). The host drops them when their
+ * authenticated in-payload `sentAt` is older than this window, so relay history replays
+ * after a restart can never re-execute old commands.
+ */
+export const ACTION_KINDS = new Set(['chat.turn.request', 'task.submit']);
+export const ACTION_FRESHNESS_MS = 120_000;
+
+export function isStaleAction(payload, envelope, now = Date.now()) {
+  if (!ACTION_KINDS.has(payload?.kind)) return false;
+  const sentAt = Number(payload.sentAt ?? 0);
+  return !Number.isFinite(sentAt) || Math.abs(now - sentAt) > ACTION_FRESHNESS_MS;
+}
 
 export class ProtocolError extends Error {
   constructor(message, status = 400) {

@@ -12,7 +12,7 @@ export class ChatStore {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS conversations (
         id TEXT PRIMARY KEY,
@@ -151,7 +151,21 @@ export class ChatStore {
     if (!cur) throw new Error('Conversation not found.');
     const nextMode = mode && ['directed', 'coordinator', 'handoff'].includes(mode) ? mode : cur.mode;
     const nextHops = maxAutoHops !== undefined ? Math.max(1, Math.min(6, Number(maxAutoHops) || 3)) : cur.maxAutoHops;
-    const nextMembers = Array.isArray(members) && members.length > 0 ? members : cur.members;
+    const nextMembers =
+      Array.isArray(members) && members.length > 0
+        ? members
+            .filter((m) => m && typeof m.ref === 'string' && typeof m.handle === 'string')
+            .slice(0, 32)
+            .map((m) => ({
+              ref: m.ref.slice(0, 128),
+              handle: m.handle.slice(0, 64),
+              name: String(m.name || m.handle).slice(0, 128),
+              origin: m.origin === 'remote' ? 'remote' : 'local',
+              hostName: String(m.hostName || 'Local').slice(0, 128),
+              provider: String(m.provider || 'agent').slice(0, 64),
+            }))
+        : cur.members;
+    const safeMembers = nextMembers.length > 0 ? nextMembers : cur.members;
     const nextUnread = unread !== undefined ? (unread ? 1 : 0) : cur.unread ? 1 : 0;
     this.db
       .prepare(
@@ -164,12 +178,23 @@ export class ChatStore {
         nextMode,
         leadRef !== undefined ? leadRef : cur.leadRef,
         nextHops,
-        JSON.stringify(nextMembers),
+        JSON.stringify(safeMembers),
         nextUnread,
         Date.now(),
         id,
       );
     return this.getConversation(id);
+  }
+
+  /** Mark crash-left streaming/approval placeholders as interrupted on startup. */
+  cancelUnfinished(note = 'Host restarted before reply completed.') {
+    this.db
+      .prepare(
+        `UPDATE messages
+         SET status = 'error', content = CASE WHEN content = '' THEN ? ELSE content END
+         WHERE status IN ('streaming', 'awaiting_approval')`,
+      )
+      .run(note);
   }
 
   deleteConversation(id) {

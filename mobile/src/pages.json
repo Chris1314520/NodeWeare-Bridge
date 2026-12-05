@@ -1,0 +1,23 @@
+{
+  "pages": [
+    {
+      "path": "pages/index/index",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "NodeWeare" }
+    },
+    {
+      "path": "pages/chat/chat",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "对话" }
+    },
+    {
+      "path": "pages/pair/pair",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "连接电脑" }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#FAF8F4",
+    "backgroundColor": "#FAF8F4",
+    "backgroundColorTop": "#FAF8F4",
+    "backgroundColorBottom": "#FAF8F4"
+  }
+}

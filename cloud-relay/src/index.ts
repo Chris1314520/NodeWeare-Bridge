@@ -1,17 +1,17 @@
 /**
  * Pure Open-Source Cloudflare Worker Router for NodeWeare E2EE Relay.
- * Zero billing, zero telemetry — free self-hosted relay + 6-digit device pairing directory.
+ * Zero billing, zero telemetry — free self-hosted E2EE WebSocket relay.
  */
-import { BridgeRoom, PairDirectory, Env } from './room';
+import { BridgeRoom, Env } from './room';
 
-export { BridgeRoom, PairDirectory };
+export { BridgeRoom };
 
-const ROOM_RE = /^nw_[A-Za-z0-9_-]{8,64}$/;
+const ROOM_WS_RE = /^\/ws\/(nw_[A-Za-z0-9_-]{8,64})$/;
 
 function corsHeaders(env: Env): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': env.ALLOWED_ORIGINS || '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
   };
 }
@@ -43,25 +43,13 @@ export default {
       );
     }
 
-    const wsMatch = url.pathname.match(/^\/ws\/(nw_[A-Za-z0-9_-]{8,64})$/);
+    const wsMatch = url.pathname.match(ROOM_WS_RE);
     if (wsMatch) {
       const roomId = wsMatch[1];
       const stub = env.BRIDGE_ROOM.get(env.BRIDGE_ROOM.idFromName(roomId));
       const headers = new Headers(request.headers);
       headers.set('X-Room-Id', roomId);
       return stub.fetch(new Request(request.url, { method: request.method, headers }));
-    }
-
-    if (url.pathname === '/api/pair/register' && request.method === 'POST') {
-      const dir = env.PAIR_DIRECTORY.get(env.PAIR_DIRECTORY.idFromName('global'));
-      const resp = await dir.fetch(new Request('https://pair/register', { method: 'POST', body: request.body }));
-      return withCors(resp, env);
-    }
-
-    if (url.pathname === '/api/pair/lookup' && request.method === 'POST') {
-      const dir = env.PAIR_DIRECTORY.get(env.PAIR_DIRECTORY.idFromName('global'));
-      const resp = await dir.fetch(new Request('https://pair/lookup', { method: 'POST', body: request.body }));
-      return withCors(resp, env);
     }
 
     return withCors(new Response('NodeWeare Open-Source E2EE Relay — see /api/health', { status: 404 }), env);

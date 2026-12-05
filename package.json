@@ -1,21 +1,30 @@
 {
   "name": "nodeweare-bridge",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "description": "Open-source (MIT) remote-control style desktop workspace, unified local agent manager, multi-agent group chat, and E2EE MCP bridge.",
   "type": "module",
+  "main": "desktop/main.cjs",
+  "productName": "NodeWeare",
   "license": "MIT",
   "bin": {
     "nw-bridge": "./bin/nw-bridge.mjs",
     "nodeweare-bridge": "./bin/nw-bridge.mjs"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
+    "setup": "npm ci && npm --prefix ui ci && npm run build",
+    "build": "npm run build:ui",
     "build:ui": "npm --prefix ui run build",
-    "start": "node ./bin/nw-bridge.mjs up",
-    "start:tunnel": "node ./bin/nw-bridge.mjs up --tunnel",
-    "desktop": "electron ./desktop/main.cjs",
+    "build:mobile": "npm --prefix mobile run build:h5",
+    "start": "electron .",
+    "start:lan": "electron . --lan",
+    "start:tunnel": "electron . --tunnel",
+    "desktop": "electron .",
+    "host": "node ./bin/nw-bridge.mjs up",
+    "host:lan": "node ./bin/nw-bridge.mjs up --lan",
+    "package:win": "npm run build:ui && node scripts/package-desktop.mjs",
     "mcp": "node ./bin/nw-bridge.mjs mcp",
     "demo": "node ./bin/nw-bridge.mjs demo",
     "test": "node --test tests/*.test.mjs"
@@ -23,5 +32,9 @@
   "dependencies": {
     "qrcode": "^1.5.4",
     "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.1"
   }
 }

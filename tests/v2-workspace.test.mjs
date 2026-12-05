@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateDeviceId, generatePairingPin } from '../src/crypto.mjs';
-import { scanLocalAgents } from '../src/providers/scanner.mjs';
-import { ChatStore } from '../src/orchestrator/chat-store.mjs';
-import { GroupRouter, parseMentions } from '../src/orchestrator/group-router.mjs';
-import { createNodeWeareHost } from '../src/host-server.mjs';
-import { BridgeClient } from '../src/bridge-client.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Isolate from the developer's real ~/.nodeweare-bridge profile.json
+process.env.NWB_DATA_DIR = mkdtempSync(join(tmpdir(), 'nwb-v2-test-'));
+
+const { generateDeviceId, generatePairingPin } = await import('../src/crypto.mjs');
+const { scanLocalAgents } = await import('../src/providers/scanner.mjs');
+const { ChatStore } = await import('../src/orchestrator/chat-store.mjs');
+const { GroupRouter, parseMentions } = await import('../src/orchestrator/group-router.mjs');
+const { createNodeWeareHost } = await import('../src/host-server.mjs');
+const { BridgeClient } = await import('../src/bridge-client.mjs');
 
 test('v2 Device ID & 6-digit Pairing PIN formats are ToDesk-style clean', () => {
   const devId = generateDeviceId('test-seed');
@@ -82,15 +89,15 @@ test('v2 Full Host Server: Local + Remote E2EE Agent Pulling, 1-on-1 DM, Mixed G
   const base = `http://127.0.0.1:${host.port}`;
 
   try {
-    // 1) Bootstrap shows Device ID, 6-digit PIN, and Local Agents
+    // 1) Bootstrap shows Device ID, pairing link into the mobile app, and Local Agents
     const boot = await (await fetch(`${base}/api/bootstrap`)).json();
     assert.equal(boot.ok, true);
     assert.match(boot.device.deviceId, /^\d{3}-\d{3}-\d{3}$/);
-    assert.match(boot.device.pairingPin, /^\d{6}$/);
+    assert.match(boot.device.pairUrl, /\/m\/#room=nw_[^&]+&key=/);
     assert.ok(boot.localAgents.some((a) => a.ref === 'local:sim-coder'));
 
     // 2) Pull real loopback E2EE Remote PC (`Remote-GPU-4090`)
-    const pull = await (await fetch(`${base}/api/remote/demo-peer`, { method: 'POST' })).json();
+    const pull = await (await fetch(`${base}/api/remote/demo-peer`, { method: 'POST', headers: { 'Content-Type': 'application/json' } })).json();
     assert.equal(pull.ok, true);
     assert.equal(pull.remoteAgents.length, 1);
     const remoteAgent = pull.remoteAgents[0];
@@ -149,7 +156,8 @@ test('v2 Full Host Server: Local + Remote E2EE Agent Pulling, 1-on-1 DM, Mixed G
       })
     ).json();
     assert.equal(login.account.name, 'Chris');
-    await fetch(`${base}/api/auth/logout`, { method: 'POST' });
+    const logout = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+    assert.equal(logout.status, 200);
   } finally {
     await host.stop();
   }
@@ -186,11 +194,13 @@ test('v2 Security & Mobile E2EE: Admin API isolated from public relay, receiver 
     assert.equal((await fetch(`${relayBase}/api/bootstrap`)).status, 404);
     assert.equal((await fetch(`${relayBase}/api/providers/scan`, { method: 'POST' })).status, 404);
     assert.equal((await fetch(`${relayBase}/api/health`)).status, 200);
-    assert.equal((await fetch(`${relayBase}/app.html`)).status, 200);
-    assert.equal((await fetch(`${relayBase}/mobile-demo.html`)).status, 200);
+    const legacyPwa = await fetch(`${relayBase}/app.html`, { redirect: 'manual' });
+    assert.equal(legacyPwa.status, 302, 'v2.0 pairing links still land in the mobile app');
+    assert.equal(legacyPwa.headers.get('location'), '/m/');
     const rootRedir = await fetch(`${relayBase}/`, { redirect: 'manual' });
     assert.equal(rootRedir.status, 302);
-    assert.equal(rootRedir.headers.get('location'), '/app.html');
+    assert.equal(rootRedir.headers.get('location'), '/m/');
+    assert.equal((await fetch(`${relayBase}/index.html`)).status, 404, 'Desktop UI is never served on the public port');
 
     // Share local:sim-coder so mobile & remote caller can see it
     await fetch(`${adminBase}/api/providers/share`, {

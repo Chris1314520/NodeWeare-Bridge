@@ -22,6 +22,14 @@ function whichBinary(name) {
   });
 }
 
+function safeHostname(urlStr) {
+  try {
+    return new URL(urlStr).hostname;
+  } catch {
+    return 'custom endpoint';
+  }
+}
+
 function maskKey(val) {
   if (!val || typeof val !== 'string') return null;
   const trimmed = val.trim();
@@ -93,6 +101,15 @@ export function deleteCustomProvider(id) {
   return true;
 }
 
+/**
+ * Re-applies the share flags onto an already-scanned agent list.
+ * Toggling sharing is a pure profile change — it must not re-probe 8 CLIs (~1.5 s of `where` calls).
+ */
+export function applySharing(agents, sharedIds = []) {
+  const sharedSet = new Set(sharedIds);
+  return agents.map((a) => ({ ...a, sharedToRemote: a.provider !== 'cursor' && a.authStatus !== 'unsupported' && sharedSet.has(a.ref) }));
+}
+
 export async function scanLocalAgents({ sharedIds = null } = {}) {
   const home = os.homedir();
   const profile = loadOrCreateProfile();
@@ -138,7 +155,7 @@ export async function scanLocalAgents({ sharedIds = null } = {}) {
       authStatus: !claudeBin ? 'not_installed' : claudeHasEnv || claudeHasSession ? 'ready' : 'needs_login',
       authSource: claudeHasEnv
         ? process.env.ANTHROPIC_BASE_URL
-          ? `Relay (${new URL(process.env.ANTHROPIC_BASE_URL).hostname})`
+          ? `Relay (${safeHostname(process.env.ANTHROPIC_BASE_URL)})`
           : 'ANTHROPIC_API_KEY'
         : claudeHasSession
           ? 'Local CLI Session'
@@ -192,12 +209,12 @@ export async function scanLocalAgents({ sharedIds = null } = {}) {
       hostName: profile.hostName,
       installed: Boolean(cursorAgentBin || cursorBin),
       binaryPath: cursorAgentBin || cursorBin,
-      authStatus: cursorAgentBin ? 'ready' : cursorBin ? 'needs_login' : 'not_installed',
-      authSource: cursorAgentBin ? 'cursor-agent CLI' : cursorBin ? 'Cursor IDE detected (CLI agent optional)' : null,
+      authStatus: cursorAgentBin || cursorBin ? 'unsupported' : 'not_installed',
+      authSource: cursorAgentBin || cursorBin ? 'Detected; runtime not supported by NodeWeare' : null,
       maskedHint: null,
-      loginCommand: 'cursor-agent login',
-      capabilities: ['code.edit', 'ide'],
-      sharedToRemote: sharedSet.has('local:cursor'),
+      loginCommand: null,
+      capabilities: [],
+      sharedToRemote: false,
     },
     {
       ref: 'local:pi',
@@ -269,7 +286,7 @@ export async function scanLocalAgents({ sharedIds = null } = {}) {
       model: cp.model,
       baseUrl: cp.baseUrl,
       authStatus: cp.apiKey ? 'ready' : 'needs_login',
-      authSource: `${new URL(cp.baseUrl).hostname} (${cp.model})`,
+      authSource: `${safeHostname(cp.baseUrl)} (${cp.model})`,
       maskedHint: maskKey(cp.apiKey),
       loginCommand: null,
       capabilities: ['chat', 'api.relay', 'group.member'],

@@ -7,7 +7,7 @@ import os from 'node:os';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { encryptEnvelope, decryptEnvelope } from './crypto.mjs';
-import { validateDecryptedPayload, assertUuidV4 } from './protocol.mjs';
+import { validateDecryptedPayload, assertUuidV4, EPHEMERAL_KINDS, ACTION_KINDS } from './protocol.mjs';
 import { classifyRisk } from './risk.mjs';
 import { BridgeStore } from './store.mjs';
 import { sendRedactedPushAlert } from './notify.mjs';
@@ -65,24 +65,33 @@ export class BridgeClient extends EventEmitter {
       let firstOpenSettled = false;
 
       ws.on('open', async () => {
-        this.connected = true;
-        this._reconnectAttempt = 0;
-        await this.announcePresence();
-        await this.sendEncrypted({ kind: 'sync.request' });
+        try {
+          this.connected = true;
+          this._reconnectAttempt = 0;
+          await this.announcePresence();
+          if (this.closed || this.ws !== ws) return;
+          await this.sendEncrypted({ kind: 'sync.request' });
+          if (this.closed || this.ws !== ws) return;
 
-        if (this._presenceTimer) clearInterval(this._presenceTimer);
-        // Lightweight unencrypted ping keeps NAT/WebSocket alive with $0 Cloudflare DO wakeup cost.
-        this._presenceTimer = setInterval(() => {
-          if (this.connected && this.ws?.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify({ type: 'ping' }));
+          if (this._presenceTimer) clearInterval(this._presenceTimer);
+          // Lightweight unencrypted ping keeps NAT/WebSocket alive with $0 Cloudflare DO wakeup cost.
+          this._presenceTimer = setInterval(() => {
+            if (this.connected && this.ws?.readyState === WebSocket.OPEN) {
+              this.ws.send(JSON.stringify({ type: 'ping' }));
+            }
+          }, 25_000);
+          this._presenceTimer.unref();
+
+          this.emit('connected');
+          if (!firstOpenSettled) {
+            firstOpenSettled = true;
+            resolveConnect();
           }
-        }, 25_000);
-        this._presenceTimer.unref();
-
-        this.emit('connected');
-        if (!firstOpenSettled) {
-          firstOpenSettled = true;
-          resolveConnect();
+        } catch (err) {
+          if (!firstOpenSettled) {
+            firstOpenSettled = true;
+            rejectConnect(err);
+          }
         }
       });
 
@@ -91,6 +100,10 @@ export class BridgeClient extends EventEmitter {
       });
 
       ws.on('close', () => {
+        if (this._presenceTimer) {
+          clearInterval(this._presenceTimer);
+          this._presenceTimer = null;
+        }
         const wasConnected = this.connected;
         this.connected = false;
         if (wasConnected) this.emit('disconnected');
@@ -132,18 +145,29 @@ export class BridgeClient extends EventEmitter {
     this.store.close();
   }
 
-  async sendEncrypted(payload) {
+  _rememberMsgId(msgId) {
+    this._seenMsgIds.add(msgId);
+    if (this._seenMsgIds.size > 2000) {
+      const first = this._seenMsgIds.values().next().value;
+      this._seenMsgIds.delete(first);
+    }
+  }
+
+  async sendEncrypted(payload, { ephemeral = false } = {}) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new Error('BridgeClient is not connected to relay.');
     }
+    // Action payloads carry an authenticated send time so hosts can refuse stale replays.
+    const body = ACTION_KINDS.has(payload?.kind) && !payload.sentAt ? { ...payload, sentAt: Date.now() } : payload;
     const envelope = await encryptEnvelope({
       roomId: this.roomId,
       senderId: this.agentId,
       senderRole: this.role,
-      payload,
+      payload: body,
       keyB64: this.keyB64,
     });
-    this._seenMsgIds.add(envelope.msgId);
+    if (ephemeral || EPHEMERAL_KINDS.has(payload?.kind)) envelope.eph = 1;
+    this._rememberMsgId(envelope.msgId);
     this.ws.send(JSON.stringify(envelope));
     return envelope;
   }
@@ -375,18 +399,19 @@ export class BridgeClient extends EventEmitter {
     }
     if (parsed.type !== 'cipher') return;
     if (this._seenMsgIds.has(parsed.msgId)) return;
-    this._seenMsgIds.add(parsed.msgId);
-    if (this._seenMsgIds.size > 2000) {
-      const first = this._seenMsgIds.values().next().value;
-      this._seenMsgIds.delete(first);
-    }
+    this._rememberMsgId(parsed.msgId);
 
     const payload = validateDecryptedPayload(await decryptEnvelope(parsed, this.keyB64));
+    const existingPeer = this.peers.get(parsed.senderId);
+    if (existingPeer) existingPeer.lastSeen = Date.now();
     this.emit('message', payload, parsed);
 
     switch (payload.kind) {
       case 'presence': {
         if (payload.peer?.agentId) {
+          if (!this.peers.has(payload.peer.agentId) && this.peers.size >= 128) {
+            this.peers.delete(this.peers.keys().next().value);
+          }
           this.peers.set(payload.peer.agentId, { ...payload.peer, lastSeen: Date.now() });
           this.emit('peer', payload.peer);
         }
@@ -451,7 +476,7 @@ export class BridgeClient extends EventEmitter {
       case 'task.submit': {
         if (payload.item?.id && payload.item.senderId === parsed.senderId) {
           try {
-            const { item } = this.store.upsertItem({
+            const { item, deduplicated } = this.store.upsertItem({
               id: payload.item.id,
               kind: 'task',
               senderId: parsed.senderId,
@@ -460,7 +485,7 @@ export class BridgeClient extends EventEmitter {
               riskLevel: payload.item.riskLevel || 'LOW',
               payload: payload.item.payload,
             });
-            this.emit('task.submit', item);
+            if (!deduplicated) this.emit('task.submit', item);
           } catch {
             // ignore conflict on replay
           }

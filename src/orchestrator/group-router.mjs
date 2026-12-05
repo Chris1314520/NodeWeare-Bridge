@@ -9,26 +9,32 @@
  *                                  with strict self-loop & hop-cap protection.
  */
 import { classifyRisk } from '../risk.mjs';
+import { createDeltaCoalescer } from '../util/coalesce.mjs';
+
+const DELTA_FLUSH_MS = 40;
+const ABORTED_RE = /aborted by user/i;
 
 export function parseMentions(text, members) {
   if (!text || !Array.isArray(members) || members.length === 0) return [];
-  const lower = String(text).toLowerCase();
-  if (/(^|\s)@all(\s|$|[,.:;!?，。：；！？])/i.test(text)) {
+  // Ignore fenced code blocks and inline code so decorators (@property) or snippets do not trigger handoffs.
+  const stripped = String(text).replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ');
+  if (/(^|\s)@all(\s|$|[,.:;!?，。：；！？])/i.test(stripped)) {
     return [...members];
   }
 
+  const lower = stripped.toLowerCase();
   const matched = [];
   const seen = new Set();
-  const tokenRe = /@([a-zA-Z0-9\u4e00-\u9fa5._:-]+)/g;
+  const tokenRe = /(^|[\s(（\[【，,。:：;；!！?？])@([a-zA-Z0-9\u4e00-\u9fa5._:-]+)/g;
   let m;
   while ((m = tokenRe.exec(lower)) !== null) {
-    const token = m[1].replace(/[.,:;!?]+$/, '');
+    const token = m[2].replace(/[.,:;!?]+$/, '');
     if (!token) continue;
     const hit = members.find((mem) => {
       const handle = String(mem.handle || '').toLowerCase();
       const name = String(mem.name || '').toLowerCase();
       const refTail = String(mem.ref || '').split(':').pop().toLowerCase();
-      return handle === token || refTail === token || name === token || handle.startsWith(token);
+      return handle === token || refTail === token || name === token;
     });
     if (hit && !seen.has(hit.ref)) {
       seen.add(hit.ref);
@@ -65,6 +71,7 @@ function buildHandoffSystemPrompt(agent, teammates, hopCount, maxAutoHops) {
     .join('\n');
 }
 
+
 export class GroupRouter {
   /**
    * @param {{
@@ -74,6 +81,7 @@ export class GroupRouter {
    *     conversationId: string,
    *     messages: Array<{role: string, name: string, content: string}>,
    *     systemPrompt: string,
+   *     signal: AbortSignal,
    *     onDelta: (chunk: string) => void
    *   }) => Promise<string>,
    *   requestApprovalGate?: (args: { conversationId: string, agentMember: object, prompt: string, risk: object }) => Promise<{ approved: boolean, note?: string, approvalId?: string }>,
@@ -85,6 +93,43 @@ export class GroupRouter {
     this.executeAgentTurn = executeAgentTurn;
     this.requestApprovalGate = requestApprovalGate;
     this.onEvent = onEvent;
+    /** conversationId -> controller and completion of the run currently in flight */
+    this.runs = new Map();
+  }
+
+  /** Conversation ids with agents currently working (for UI "stop" affordances). */
+  listBusy() {
+    return Array.from(this.runs.keys());
+  }
+
+  /** Stops every agent turn running in the conversation (local CLIs are killed, remote turns cancelled). */
+  stop(conversationId) {
+    const run = this.runs.get(conversationId);
+    if (!run) return false;
+    run.controller.abort();
+    return true;
+  }
+
+  async stopAll() {
+    const runs = [...this.runs.values()];
+    for (const run of runs) run.controller.abort();
+    await Promise.allSettled(runs.map((run) => run.done));
+  }
+
+  _emit(type, message) {
+    this.onEvent({ type, message });
+  }
+
+  _system(conversationId, content) {
+    const msg = this.chatStore.addMessage({
+      conversationId,
+      senderType: 'system',
+      senderRef: 'system',
+      senderName: 'Router',
+      content,
+    });
+    this._emit('message.created', msg);
+    return msg;
   }
 
   async handleUserMessage({ conversationId, content, senderName = 'You', replyToId = null }) {
@@ -92,6 +137,7 @@ export class GroupRouter {
     if (!conv) throw new Error('Conversation not found.');
     const trimmed = String(content || '').trim();
     if (!trimmed) throw new Error('Message cannot be empty.');
+    if (this.runs.has(conversationId)) throw new Error('Agents are still replying in this conversation. Stop them first.');
 
     const humanMsg = this.chatStore.addMessage({
       conversationId,
@@ -102,167 +148,161 @@ export class GroupRouter {
       content: trimmed,
       status: 'done',
     });
-    this.onEvent({ type: 'message.created', message: humanMsg });
+    this._emit('message.created', humanMsg);
 
-    // Dispatch asynchronously or await depending on mode
+    const controller = new AbortController();
+    let markDone;
+    const done = new Promise((resolve) => { markDone = resolve; });
+    this.runs.set(conversationId, { controller, done });
+    this.onEvent({ type: 'conversation.busy', conversationId, busy: true });
+    try {
+      const systemHint = await this._route(conv, humanMsg, controller.signal);
+      return systemHint ? { humanMsg, systemHint } : { humanMsg };
+    } finally {
+      this.runs.delete(conversationId);
+      markDone();
+      this.onEvent({ type: 'conversation.busy', conversationId, busy: false });
+    }
+  }
+
+  async _route(conv, humanMsg, signal) {
+    const ctx = { conv, signal };
+
     if (conv.kind === 'dm') {
       const target = conv.members[0];
-      if (target) {
-        await this._runSingleMemberTurn({ conv, member: target, triggerMsg: humanMsg, hopCount: 0, systemPrompt: '' });
-      }
-      return { humanMsg };
+      if (target) await this._turn(ctx, { member: target, trigger: humanMsg, hopCount: 0, systemPrompt: '' });
+      return null;
     }
 
-    // Group Chat routing
     if (conv.mode === 'directed') {
-      const targets = parseMentions(trimmed, conv.members);
+      const targets = parseMentions(humanMsg.content, conv.members);
       if (targets.length === 0) {
-        const hint = this.chatStore.addMessage({
-          conversationId,
-          senderType: 'system',
-          senderRef: 'system',
-          senderName: 'Router',
-          content: `当前为 @点名模式（防自动烧 Token）：请使用 ${conv.members.map((m) => `@${m.handle}`).join(' / ')} 指定要响应的 Agent，或在右上角切换为「组长拆单」模式。`,
-        });
-        this.onEvent({ type: 'message.created', message: hint });
-        return { humanMsg, systemHint: hint };
+        return this._system(
+          conv.id,
+          `当前为 @点名模式（防自动烧 Token）：请使用 ${conv.members.map((m) => `@${m.handle}`).join(' / ')} 指定要响应的 Agent，或在右上角切换为「组长拆单」模式。`,
+        );
       }
-      for (const member of targets) {
-        await this._runSingleMemberTurn({ conv, member, triggerMsg: humanMsg, hopCount: 0, systemPrompt: '' });
-      }
-      return { humanMsg };
+      // Independent @mentions run side by side.
+      await Promise.all(
+        targets.map((member) => this._turn(ctx, { member, trigger: humanMsg, hopCount: 0, systemPrompt: '' })),
+      );
+      return null;
     }
 
     if (conv.mode === 'coordinator') {
       const lead = conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
       const teammates = conv.members.filter((m) => m.ref !== lead.ref);
-      const leadMsg = await this._runSingleMemberTurn({
-        conv,
+      const leadMsg = await this._turn(ctx, {
         member: lead,
-        triggerMsg: humanMsg,
+        trigger: humanMsg,
         hopCount: 0,
         systemPrompt: buildCoordinatorSystemPrompt(lead, teammates, 'delegate'),
       });
-      if (leadMsg?.status === 'done' && teammates.length > 0) {
-        const delegated = parseMentions(leadMsg.content, teammates);
-        if (delegated.length > 0) {
-          for (const sub of delegated) {
-            await this._runSingleMemberTurn({
-              conv,
-              member: sub,
-              triggerMsg: leadMsg,
-              hopCount: 1,
-              systemPrompt: `You were delegated a bounded subtask by team coordinator @${lead.handle}. Reply concisely with your result.`,
-            });
-          }
-          // Final synthesis by Lead
-          await this._runSingleMemberTurn({
-            conv,
-            member: lead,
-            triggerMsg: leadMsg,
-            hopCount: 2,
-            systemPrompt: buildCoordinatorSystemPrompt(lead, teammates, 'synthesize'),
-          });
-        }
-      }
-      return { humanMsg };
+      const delegated = leadMsg?.status === 'done' ? parseMentions(leadMsg.content, teammates) : [];
+      if (delegated.length === 0 || signal.aborted) return null;
+
+      await Promise.all(
+        delegated.map((sub) =>
+          this._turn(ctx, {
+            member: sub,
+            trigger: leadMsg,
+            hopCount: 1,
+            systemPrompt: `You were delegated a bounded subtask by team coordinator @${lead.handle}. Reply concisely with your result.`,
+          }),
+        ),
+      );
+      if (signal.aborted) return null;
+      await this._turn(ctx, {
+        member: lead,
+        trigger: leadMsg,
+        hopCount: 2,
+        systemPrompt: buildCoordinatorSystemPrompt(lead, teammates, 'synthesize'),
+      });
+      return null;
     }
 
-    // Group `handoff` (pipeline baton pass bounded by maxAutoHops)
-    const initialTargets = parseMentions(trimmed, conv.members);
-    const first = initialTargets[0] || conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
-    let currentMember = first;
+    // `handoff`: pipeline baton pass bounded by maxAutoHops
+    const first =
+      parseMentions(humanMsg.content, conv.members)[0] || conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
+    let current = first;
     let trigger = humanMsg;
     let hop = 0;
-
-    while (currentMember && hop < conv.maxAutoHops) {
-      const teammates = conv.members.filter((m) => m.ref !== currentMember.ref);
-      const reply = await this._runSingleMemberTurn({
-        conv,
-        member: currentMember,
-        triggerMsg: trigger,
+    while (current && hop < conv.maxAutoHops && !signal.aborted) {
+      const teammates = conv.members.filter((m) => m.ref !== current.ref);
+      const reply = await this._turn(ctx, {
+        member: current,
+        trigger,
         hopCount: hop,
-        systemPrompt: buildHandoffSystemPrompt(currentMember, teammates, hop + 1, conv.maxAutoHops),
+        systemPrompt: buildHandoffSystemPrompt(current, teammates, hop + 1, conv.maxAutoHops),
       });
       if (!reply || reply.status !== 'done') break;
-      const nextMentions = parseMentions(reply.content, teammates);
-      if (nextMentions.length === 0) break;
-      currentMember = nextMentions[0];
+      const next = parseMentions(reply.content, teammates)[0];
+      if (!next) break;
+      current = next;
       trigger = reply;
       hop += 1;
       if (hop >= conv.maxAutoHops) {
-        const capNotice = this.chatStore.addMessage({
-          conversationId,
-          senderType: 'system',
-          senderRef: 'system',
-          senderName: 'Router',
-          content: `已达到自动接力上限（${conv.maxAutoHops} 棒），为防止死循环已交回人工确认。`,
-        });
-        this.onEvent({ type: 'message.created', message: capNotice });
+        this._system(conv.id, `已达到自动接力上限（${conv.maxAutoHops} 棒），为防止死循环已交回人工确认。`);
         break;
       }
     }
-
-    return { humanMsg };
+    return null;
   }
 
-  async _runSingleMemberTurn({ conv, member, triggerMsg, hopCount, systemPrompt }) {
-    // Check deterministic redline risk before letting any local or remote agent execute destructive directives
-    const risk = classifyRisk({ command: triggerMsg.content, action: triggerMsg.content });
-    if (risk.requiresApprovalByDefault && typeof this.requestApprovalGate === 'function') {
-      const gateMsg = this.chatStore.addMessage({
-        conversationId: conv.id,
-        senderType: 'agent',
-        senderRef: member.ref,
-        senderName: member.name,
-        replyToId: triggerMsg.id,
-        content: `⚠️ 检测到 ${risk.level} 风险指令，等待人工红线审批后继续...`,
-        status: 'awaiting_approval',
-        hopCount,
-      });
-      this.onEvent({ type: 'message.created', message: gateMsg });
-
-      const decision = await this.requestApprovalGate({
-        conversationId: conv.id,
-        agentMember: member,
-        prompt: triggerMsg.content,
-        risk,
-      });
-      if (!decision.approved) {
-        const blocked = this.chatStore.updateMessage(gateMsg.id, {
-          content: `✕ 已按人工红线审批拦截${decision.note ? `（指令：${decision.note}）` : ''}。`,
-          status: 'done',
-          approvalId: decision.approvalId || null,
-        });
-        this.onEvent({ type: 'message.updated', message: blocked });
-        return blocked;
-      }
-      this.chatStore.updateMessage(gateMsg.id, {
-        content: `✓ 审批通过，正在由 ${member.name} 执行...`,
-        status: 'streaming',
-        approvalId: decision.approvalId || null,
-      });
-      return this._streamIntoMessage({ conv, member, existingMsgId: gateMsg.id, systemPrompt });
-    }
+  /** One agent reply: redline gate (if needed) -> placeholder -> streamed content. */
+  async _turn({ conv, signal }, { member, trigger, hopCount, systemPrompt }) {
+    if (signal.aborted) return null;
+    const risk = classifyRisk({ command: trigger.content, action: trigger.content });
+    const gated = risk.requiresApprovalByDefault && typeof this.requestApprovalGate === 'function';
 
     const placeholder = this.chatStore.addMessage({
       conversationId: conv.id,
       senderType: 'agent',
       senderRef: member.ref,
       senderName: member.name,
-      replyToId: triggerMsg.id,
-      content: '',
-      status: 'streaming',
+      replyToId: trigger.id,
+      content: gated ? `检测到 ${risk.level} 风险指令，等待人工红线审批…` : '',
+      status: gated ? 'awaiting_approval' : 'streaming',
       hopCount,
     });
-    this.onEvent({ type: 'message.created', message: placeholder });
-    return this._streamIntoMessage({ conv, member, existingMsgId: placeholder.id, systemPrompt });
+    this._emit('message.created', placeholder);
+
+    if (gated) {
+      const decision = await this.requestApprovalGate({ conversationId: conv.id, agentMember: member, prompt: trigger.content, risk, signal });
+      if (signal.aborted) {
+        const stopped = this.chatStore.updateMessage(placeholder.id, { content: '', status: 'stopped', approvalId: decision.approvalId || null });
+        this._emit('message.updated', stopped);
+        return stopped;
+      }
+      if (!decision.approved) {
+        const blocked = this.chatStore.updateMessage(placeholder.id, {
+          content: `已按人工红线审批拦截${decision.note ? `（${decision.note}）` : ''}。`,
+          status: 'blocked',
+          approvalId: decision.approvalId || null,
+        });
+        this._emit('message.updated', blocked);
+        return blocked;
+      }
+      const resumed = this.chatStore.updateMessage(placeholder.id, {
+        content: '',
+        status: 'streaming',
+        approvalId: decision.approvalId || null,
+      });
+      this._emit('message.updated', resumed);
+    }
+    return this._stream({ conv, member, messageId: placeholder.id, systemPrompt, signal });
   }
 
-  async _streamIntoMessage({ conv, member, existingMsgId, systemPrompt }) {
+  async _stream({ conv, member, messageId, systemPrompt, signal }) {
     const history = this.chatStore
       .listMessages(conv.id, 30)
-      .filter((m) => m.id !== existingMsgId && m.senderType !== 'system' && m.status === 'done')
+      .filter(
+        (m) =>
+          m.id !== messageId &&
+          m.senderType !== 'system' &&
+          (m.status === 'done' || m.status === 'stopped') &&
+          m.content,
+      )
       .map((m) => ({
         role: m.senderType === 'human' ? 'user' : m.senderRef === member.ref ? 'assistant' : 'user',
         name: m.senderName,
@@ -270,30 +310,36 @@ export class GroupRouter {
       }));
 
     let acc = '';
+    const deltas = createDeltaCoalescer((delta) => {
+      this.onEvent({ type: 'message.delta', messageId, conversationId: conv.id, delta });
+    }, DELTA_FLUSH_MS);
+
+    const finish = (patch) => {
+      deltas.flush();
+      const updated = this.chatStore.updateMessage(messageId, patch);
+      this._emit('message.updated', updated);
+      return updated;
+    };
+
     try {
+      if (signal.aborted) return finish({ content: acc, status: 'stopped' });
       const finalText = await this.executeAgentTurn({
         agentRef: member.ref,
         conversationId: conv.id,
         messages: history,
         systemPrompt,
+        signal,
         onDelta: (chunk) => {
           acc += chunk;
-          this.onEvent({ type: 'message.delta', messageId: existingMsgId, conversationId: conv.id, delta: chunk, content: acc });
+          deltas.push(chunk);
         },
       });
-      const updated = this.chatStore.updateMessage(existingMsgId, {
-        content: finalText || acc || '(Empty response)',
-        status: 'done',
-      });
-      this.onEvent({ type: 'message.updated', message: updated });
-      return updated;
+      if (signal.aborted) return finish({ content: acc, status: 'stopped' });
+      return finish({ content: finalText || acc || '(Empty response)', status: 'done' });
     } catch (err) {
-      const updated = this.chatStore.updateMessage(existingMsgId, {
-        content: `Error: ${err?.message || String(err)}`,
-        status: 'error',
-      });
-      this.onEvent({ type: 'message.updated', message: updated });
-      return updated;
+      const message = err?.message || String(err);
+      if (signal.aborted || ABORTED_RE.test(message)) return finish({ content: acc, status: 'stopped' });
+      return finish({ content: acc ? `${acc}\n\nError: ${message}` : `Error: ${message}`, status: 'error' });
     }
   }
 }

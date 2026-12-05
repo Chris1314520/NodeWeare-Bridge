@@ -46,9 +46,10 @@ NodeWeare v2.0 (MIT Open Source)
 Remote-Control Desktop Workspace · Local Agent Unifier · Multi-Agent Group Chat · E2EE MCP Bridge
 
 Usage:
-  nw-bridge up [--port 8780] [--host 127.0.0.1] [--tunnel] [--notify-url <url>]
-      Launch the unified Desktop Web UI, Local Agent Scanner, Group Orchestrator, E2EE Relay & Mobile PWA.
-      Add --tunnel to auto-launch cloudflared HTTPS (HTTP/2) for instant remote PC & mobile QR pairing.
+  nw-bridge up [--port 8780] [--host 127.0.0.1] [--lan] [--tunnel] [--notify-url <url>]
+      Launch the desktop UI, local agent scanner, group orchestrator, E2EE relay & mobile app.
+      --lan     expose ONLY the E2EE relay + mobile app on your Wi-Fi (admin API stays on 127.0.0.1).
+      --tunnel  auto-launch cloudflared HTTPS for remote PCs & phones on any network.
 
   nw-bridge mcp [--agent-id codex-main] [--name "Codex · PC"] [--relay ws://...]
       Start spec-compliant MCP stdio server (Codex / Claude Code / Cursor / Antigravity).
@@ -60,14 +61,14 @@ Usage:
       Print copy-paste MCP and Claude Code PreToolUse Hook configs.
 
   nw-bridge status
-      Show Device ID, pairing PIN, E2EE fingerprint, and detected local agents.
+      Show Device ID, E2EE fingerprint, and detected local agents.
 `);
 }
 
 async function cmdUp(flags) {
   const port = Number(flags.port) || 8780;
   const relayPort = flags['relay-port'] ? Number(flags['relay-port']) : null;
-  const host = typeof flags.host === 'string' ? flags.host : '127.0.0.1';
+  const host = typeof flags.host === 'string' ? flags.host : flags.lan ? '0.0.0.0' : '127.0.0.1';
   const useTunnel = Boolean(flags.tunnel);
   if (typeof flags['notify-url'] === 'string') {
     updateProfileFields({ notifyUrl: flags['notify-url'] });
@@ -86,9 +87,8 @@ async function cmdUp(flags) {
   console.log('  NodeWeare v2.0 · Open-Source Remote Agent Workspace ONLINE');
   console.log('==============================================================');
   console.log(`  Desktop UI   : http://127.0.0.1:${instance.port}/  (Local Admin Only)`);
-  console.log(`  Mobile / E2EE: ${instance.publicOrigin}/app.html  (Relay Port ${instance.relayPort})`);
-  console.log(`  Offline Demo : ${instance.publicOrigin}/mobile-demo.html`);
-  console.log(`  Device ID    : ${instance.profile.deviceId}   |   PIN: ${instance.profile.pairingPin}`);
+  console.log(`  Mobile App   : ${instance.publicOrigin}/m/  (Relay Port ${instance.relayPort})`);
+  console.log(`  Device ID    : ${instance.profile.deviceId}`);
   console.log(`  E2EE Key FP  : ${keyFingerprint(instance.profile.keyB64)}`);
   console.log(`  Pair URL     : ${pairUrl}`);
   console.log('  (Secret key stays in #fragment — Admin API is isolated from relay)');
@@ -202,7 +202,6 @@ async function cmdStatus() {
       {
         deviceId: profile.deviceId,
         hostName: profile.hostName,
-        pairingPin: profile.pairingPin,
         roomId: profile.roomId,
         keyFingerprint: keyFingerprint(profile.keyB64),
         relayWsUrl: profile.relayWsUrl,

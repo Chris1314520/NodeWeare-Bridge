@@ -1,68 +1,86 @@
-# NodeWeare v2.0 (MIT Open Source)
+# NodeWeare v2.2 (MIT)
 
-**Remote-control simplicity for every local & remote AI agent.**  
-**像远程控制软件一样极简的跨电脑多 Agent 桌面工作台：本机 Agent 自动识别与登录统合 + 远程 PC 加密拉入 + 单聊/群组协作 + 红线审批。**
+**One workspace for every AI agent on every computer — with a human on the redline.**
+**一个工作台，连起每台电脑上的 AI Agent；高危操作停在红线前，等你批准。**
 
-> 100% Free & Open Source (**MIT License**). Zero paywalls, zero token markup, zero plaintext on relays.
+- **Desktop app** — auto-detects local CLIs (Claude Code, Codex, Gemini, Cursor, Pi, OpenCode, Ollama) and OpenAI-compatible APIs; 1-on-1 chat or multi-agent groups (`@directed` / `coordinator` / `handoff`); pull agents from other PCs over E2EE.
+- **Native iOS companion** — SwiftUI, CryptoKit, Keychain, QR scanning, multiple trusted computers, text chat and host-confirmed activity. Sensitive approvals stay on the desktop. See [iOS setup](./ios/README.md).
+- **Zero-knowledge relay** — AES-256-GCM end to end; the key lives only in the pairing link's `#fragment`.
 
----
+## Quick start
 
-## Core Capabilities
-
-1. **ToDesk-Style Simple Desktop Workspace**: Open the app → see your **9-digit Device ID**, **6-digit Pairing PIN**, and QR code. Paste a remote PC's E2EE link to pull its shared agents straight into your sidebar.
-2. **Local Agent Auto-Discovery & Unified Auth (`t3code`-inspired)**: Automatically scans installed local CLIs (**Claude Code, Codex CLI, Gemini CLI, Cursor, Pi, OpenCode, Ollama**) and custom OpenAI-compatible/relay API endpoints without leaking raw keys to the UI. Toggle per-agent **"Share to Remote PCs"**.
-3. **1-on-1 Direct Chat & Multi-Agent Groups (`Grok Bot` / `OpenMausBot` / `Codync`-inspired)**:
-   - Open a **1-on-1 DM** with any Local or Remote Pulled Agent.
-   - Mix **Local + Remote Agents** into a **Group Chat** with 3 anti-token-burn routing modes:
-     - **`@Directed` (`@点名`)**: Only explicitly `@mentioned` agents run.
-     - **`Coordinator` (`组长拆单`)**: Lead agent decomposes tasks, delegates to local/remote teammates, and synthesizes results.
-     - **`Handoff` (`流水线接力`)**: Agents pass the baton via `@handle` up to a hard `maxAutoHops` cap (default `3`).
-4. **Zero-Knowledge E2EE & Redline Approval Guardrails**:
-   - **AES-256-GCM + Room HMAC Admission Token** (`key` lives strictly in URL `#fragment` and local storage).
-   - Deterministic **Redline Risk Engine** (`rm -rf`, `git push --force`, `DROP TABLE`, secret exfil) pauses destructive steps with inline Desktop + Mobile PWA approval cards.
-   - Drop-in **MCP stdio server** (`nw-bridge mcp`) + sub-1ms **Claude Code `PreToolUse` Hook** + zero-knowledge lock-screen wakeup (Bark / `ntfy.sh` / Feishu).
-5. **Optional Account Login**: 1-Click GitHub CLI (`gh`) sign-in or Local Guest mode — account login never bypasses local E2EE pairing.
-
----
-
-## Quickstart (60 Seconds)
-
-**Requires:** Node.js `>= 22.5` (built-in `node:sqlite` + WebCrypto). Optional: `cloudflared` for instant HTTPS tunneling across CGNAT/4G.
+Requires Node.js ≥ 22.12 for development. Windows users can double-click `Start-NodeWeare-Bridge.cmd`; the desktop launches as an Electron window, not a browser. Or use the packaged executable.
 
 ```bash
-# 1. Install core & build desktop UI
-npm install
-npm --prefix ui install
-npm run build:ui
-
-# 2. Launch Unified Desktop Workspace + E2EE Relay + Mobile PWA
-npm start
-# Or with instant free HTTPS tunnel & QR code for Remote PC / Phone:
-npm run start:tunnel
+npm run setup          # reproducible install + desktop build
+npm start              # desktop app, this PC only
+npm run start:lan      # desktop app with trusted-LAN relay
+npm run package:win    # portable Windows x64 bundle under dist/desktop/
 ```
 
-Open `http://127.0.0.1:8780/` (or run `npx electron ./desktop/main.cjs` for a standalone desktop window).
+Use the desktop's **连接 / Connection** menu to switch between loopback-only and trusted LAN and restart after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The legacy web phone client is no longer built or served by default; `/m/` now shows the native-app instruction. The pairing link format remains compatible.
 
-### Connect Codex / Claude Code / Cursor via MCP & Hook
+### Workspace features
+
+- Click the NodeWeare wordmark to return to the workspace overview.
+- Search conversations and agents, or filter active conversations; a conversation also supports searching and copying its loaded messages.
+- Desktop conversations support pinned sort, renaming, Markdown export of loaded messages, per-conversation in-memory drafts and jumping to the newest message. Ctrl+K (⌘K on macOS) focuses workspace search.
+- The iOS client supports saved devices, verified sync status, search and active-response filtering, streaming replies, explicit export, and host activity.
+- The desktop pairing panel displays the connection scope. Pairing links contain the shared room key; do not publish them.
+
+## Layout
+
+```
+src/
+  host-server.mjs        composition root (admin + public listeners)
+  host/                  http guard · route table · SSE hub · approval gate · phone bridge
+  orchestrator/          conversations (SQLite) · group router · remote PCs
+  providers/             local agent discovery + execution (Windows npm-shim aware)
+  local-relay.mjs        E2EE WebSocket relay (bounded, replay-safe)
+  static-files.mjs       serves ui/ build on localhost; native-client pairing landing page
+ui/                      desktop UI (React + Vite)       -> web-dist/
+desktop/                 Electron desktop launcher
+ios/                     native SwiftUI iPhone / iPad client + tests
+mobile/                  legacy uni-app source (optional development fallback)
+cloud-relay/             optional Cloudflare Worker relay
+DESIGN.md                shared design tokens & motion rules
+```
+
+## iOS builds
+
+On macOS use Xcode and XcodeGen:
 
 ```bash
-node ./bin/nw-bridge.mjs init-mcp --agent-id codex-laptop
+cd ios
+xcodegen generate
+open NodeWeare.xcodeproj
 ```
 
-### Self-Host Free Cloudflare E2EE Relay (Optional)
+See [iOS README](./ios/README.md) for signing, simulator tests and phone pairing. Windows cannot compile or sign an IPA; GitHub Actions provides a macOS simulator test workflow. The repository retains legacy mobile source for compatibility and optional development experiments only.
 
-`cloud-relay/` is a pure MIT Cloudflare Worker (SQLite Durable Objects + WebSocket Hibernation + 6-digit Pairing Directory) that runs comfortably on Cloudflare's Free Tier:
+See [v2.2 verification and distribution notes](./docs/RELEASE-2.2.md) for the locally tested Windows package, CI workflow and the remaining iOS release checks.
+
+### Optional legacy development
 
 ```bash
-cd cloud-relay && npm install && npx wrangler deploy
+npm --prefix mobile ci
+npm run build:mobile
 ```
 
----
+Set `NWB_ENABLE_LEGACY_H5=1` explicitly before starting the local developer service to enable the legacy H5 route. It is excluded from the portable desktop release.
 
-## Verification
+## Security model
+
+- Admin API binds to `127.0.0.1` and checks local request origins and JSON mutations. These checks are not a substitute for a separate authenticated operator session.
+- Agent-running requests carry an authenticated send time; the host rejects stale requests and maintains durable task identity to prevent duplicate execution.
+- Remote sharing is restricted to the simulator, Ollama and OpenAI-compatible chat providers. Local system-tool CLIs are intentionally local-only until enforceable tool isolation is available. Text-based approval is not a system-tool sandbox.
+- Settings → Pairing → **Reset pairing** rotates the room key and disconnects every paired device.
+- Known limit: every device holding the pairing link shares one room key, so a paired PC could impersonate the phone role. Give pairing links only to devices you own.
+
+## Verify
 
 ```bash
 npm test
 ```
 
-See [docs/UPSTREAM-REFERENCES.md](./docs/UPSTREAM-REFERENCES.md) for license boundaries and architectural attributions.
+See [docs/UPSTREAM-REFERENCES.md](./docs/UPSTREAM-REFERENCES.md) for license boundaries and attributions.
