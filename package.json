@@ -17,7 +17,6 @@
     "setup": "npm ci && npm --prefix ui ci && npm run build",
     "build": "npm run build:ui",
     "build:ui": "npm --prefix ui run build",
-    "build:mobile": "npm --prefix mobile run build:h5",
     "start": "electron .",
     "start:lan": "electron . --lan",
     "start:tunnel": "electron . --tunnel",

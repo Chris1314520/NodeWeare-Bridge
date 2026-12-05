@@ -1,10 +1,6 @@
 /**
- * Static file serving for the two built front-ends:
- *   - Desktop UI  (ui/ -> web-dist/)               served on the loopback admin port at `/`
- *   - Mobile app  (mobile/ uni-app H5 -> mobile/dist/build/h5)  served on both ports at `/m/`
- *
- * Hashed assets are cached immutably, HTML is revalidated, and text assets are gzip'd once and
- * memoised (phones on 4G / tunnels feel the difference).
+ * Static file serving for the desktop UI (`ui/` -> `web-dist/` on loopback admin port `/`)
+ * and the minimal pairing hint page at `/m/` for the native iOS companion.
  */
 import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -14,7 +10,6 @@ import { gzipSync } from 'node:zlib';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 export const DESKTOP_DIST = resolve(ROOT, 'web-dist');
-export const MOBILE_DIST = resolve(ROOT, 'mobile/dist/build/h5');
 export const MOBILE_BASE = '/m/';
 
 const MIME_TYPES = {
@@ -99,24 +94,13 @@ function sendHtml(res, status, html) {
   res.end(html);
 }
 
-/** Mobile uni-app H5 (history router) with SPA fallback. */
-async function serveMobile(req, res, pathname) {
-  if (process.env.NWB_ENABLE_LEGACY_H5 !== '1') {
-    sendHtml(res, 200, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NodeWeare</title><main style="max-width:36rem;margin:12vh auto;padding:1.5rem;font:16px/1.6 system-ui"><h1>NodeWeare</h1><p>Open the native iOS app and scan the pairing QR from your desktop.</p><p>请在 NodeWeare iOS 客户端内扫码连接电脑。</p></main>');
-    return true;
-  }
-  if (!existsSync(resolve(MOBILE_DIST, 'index.html'))) {
-    sendHtml(res, 503, notBuiltPage('手机端', 'npm run build:mobile'));
-    return true;
-  }
-  const rel = pathname.slice(MOBILE_BASE.length - 1) || '/';
-  const candidate = safeJoin(MOBILE_DIST, rel);
-  if (candidate && rel !== '/' && existsSync(candidate) && statSync(candidate).isFile()) {
-    await sendFile(req, res, candidate);
-    return true;
-  }
-  if (extname(rel)) return false; // a missing asset is a real 404
-  await sendFile(req, res, resolve(MOBILE_DIST, 'index.html'));
+/** Native iOS pairing landing hint (browser H5 retired in v2.2). */
+async function serveMobile(_req, res) {
+  sendHtml(
+    res,
+    200,
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NodeWeare</title><main style="max-width:36rem;margin:12vh auto;padding:1.5rem;font:16px/1.6 system-ui"><h1>NodeWeare</h1><p>Open the native iOS app and scan the pairing QR from your desktop.</p><p>请在 NodeWeare iOS 客户端内扫码连接电脑。</p></main>',
+  );
   return true;
 }
 

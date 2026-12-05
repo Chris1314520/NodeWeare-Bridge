@@ -2,9 +2,6 @@ node_modules/
 ui/node_modules/
 cloud-relay/node_modules/
 web-dist/
-mobile/node_modules/
-mobile/dist/
-mobile/unpackage/
 .nw-bridge/
 *.sqlite3
 *.sqlite3-wal
