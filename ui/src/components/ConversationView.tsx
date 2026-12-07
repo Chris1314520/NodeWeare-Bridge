@@ -1,14 +1,70 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, Copy, Download, Pencil, Pin, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, Copy, Download, FileDiff, FolderGit2, MoreHorizontal, Pencil, Pin, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { useStore } from '../state/store';
-import type { ChatMessage, Conversation, ConversationMember, GroupMode } from '../types';
+import type { ChatMessage, Conversation, ConversationMember, GroupMode, PermissionMode } from '../types';
 import { Markdown } from '../lib/markdown';
 import { format } from '../lib/i18n';
 import { AgentMark, Button, IconButton } from './primitives';
 import { Composer } from './Composer';
 import { RedlineTray } from './RedlineTray';
+import { ToolTimeline } from './ToolTimeline';
+import { ChangesPanel } from './ChangesPanel';
 
 const MODES: GroupMode[] = ['directed', 'coordinator', 'handoff'];
+const PERMISSIONS: PermissionMode[] = ['supervised', 'edits', 'full'];
+
+/** Compact per-task permission switch (T3 Code-style), next to the task title. */
+function PermissionSwitch({ conv }: { conv: Conversation }) {
+  const { t, actions } = useStore();
+  const label = { supervised: t.permSupervised, edits: t.permEdits, full: t.permFull };
+  const hint = { supervised: t.permSupervisedHint, edits: t.permEditsHint, full: t.permFullHint };
+  const current = conv.permissionMode || 'edits';
+  return (
+    <div className="segmented perm" role="radiogroup" aria-label={t.permissionMode} style={{ '--idx': PERMISSIONS.indexOf(current) } as React.CSSProperties}>
+      <span className="segmented-thumb" aria-hidden />
+      {PERMISSIONS.map((m) => (
+        <button key={m} type="button" role="radio" aria-checked={current === m} title={hint[m]} onClick={() => current !== m && actions.setPermissionMode(conv.id, m)}>
+          {label[m]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Overflow menu for the occasional conversation actions. */
+function MoreMenu({ items }: { items: Array<{ label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean }> }) {
+  const { t } = useStore();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div className="menu-anchor" ref={ref}>
+      <IconButton label={t.more} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <MoreHorizontal size={16} strokeWidth={1.75} />
+      </IconButton>
+      {open && (
+        <div className="menu" role="menu">
+          {items.map((it) => (
+            <button key={it.label} type="button" role="menuitem" className={it.danger ? 'is-danger' : ''} disabled={it.disabled} onClick={() => { setOpen(false); it.onClick(); }}>
+              {it.icon}
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ModeSwitch({ conv }: { conv: Conversation }) {
   const { t, actions } = useStore();
@@ -60,6 +116,7 @@ const Message = React.memo(function Message({ msg, member }: { msg: ChatMessage;
           {msg.hopCount > 0 && <span className="tag tag-muted">{format(t.hop, { n: msg.hopCount })}</span>}
           <StatusTag msg={msg} />
         </div>
+        {msg.meta?.tools?.length ? <ToolTimeline tools={msg.meta.tools} /> : null}
         {msg.content ? (
           <div className={`msg-text ${streaming ? 'is-streaming' : ''}`}>
             {msg.status === 'awaiting_approval' || msg.status === 'blocked' ? <p>{msg.content}</p> : <Markdown text={msg.content} />}
@@ -125,7 +182,23 @@ export function ConversationView({ conv }: { conv: Conversation }) {
     if (el) { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setFollowing(stick.current); }
   };
 
-  const lead = conv.kind === 'dm' ? conv.members[0] : null;
+  const lead = conv.kind === 'dm' || conv.kind === 'task' ? conv.members[0] : null;
+  const ws = conv.workspace;
+  const [showChanges, setShowChanges] = useState(false);
+  const pinned = pins.includes(conv.id);
+  const subline = ws
+    ? `${ws.isolated ? ws.branch : ws.cwd}${lead ? ` · ${lead.name}` : ''}`
+    : lead
+      ? `${lead.origin === 'remote' ? `${t.remote} · ${lead.hostName}` : t.local} · ${lead.provider}`
+      : conv.members.map((m) => `@${m.handle}`).join('  ');
+  const menuItems = [
+    { label: pinned ? t.unpin : t.pin, icon: <Pin size={14} />, onClick: () => actions.togglePin(conv.id) },
+    { label: t.rename, icon: <Pencil size={14} />, onClick: () => { setName(conv.name); setEditing(true); } },
+    ...(ws ? [{ label: t.newSession, icon: <RotateCcw size={14} />, onClick: () => actions.resetSession(conv.id), disabled: Boolean(state.busy[conv.id]) }] : []),
+    { label: t.copyConversation, icon: <Copy size={14} />, onClick: copy, disabled: !messages?.length },
+    { label: t.exportConversation, icon: <Download size={14} />, onClick: exportMessages, disabled: !messages?.length },
+    { label: t.deleteConversation, icon: <Trash2 size={14} />, danger: true, disabled: Boolean(state.busy[conv.id]), onClick: () => window.confirm(t.confirmDelete) && actions.deleteConversation(conv.id) },
+  ];
 
   return (
     <div className="conversation">
@@ -134,43 +207,45 @@ export function ConversationView({ conv }: { conv: Conversation }) {
           {lead ? <AgentMark agent={lead} size={28} /> : null}
           <div>
             {editing ? <form className="rename-form" onSubmit={(e) => { e.preventDefault(); rename(); }}><input autoFocus className="input" aria-label={t.rename} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} /><Button size="sm" disabled={!name.trim()} onClick={rename}>{t.save}</Button><IconButton label={t.cancel} onClick={() => setEditing(false)}><X size={15}/></IconButton></form> : <h1>{conv.name}</h1>}
-            <p className="conv-sub">
-              {lead
-                ? `${lead.origin === 'remote' ? `${t.remote} · ${lead.hostName}` : t.local} · ${lead.provider}`
-                : conv.members.map((m) => `@${m.handle}`).join('  ')}
+            <p className="conv-sub" title={ws?.cwd}>
+              {ws && <FolderGit2 size={12} strokeWidth={1.75} className="sub-icon" />}
+              {subline}
             </p>
           </div>
         </div>
         <div className="conv-tools">
           {conv.kind === 'group' && <ModeSwitch conv={conv} />}
-          <IconButton label={pins.includes(conv.id) ? t.unpin : t.pin} aria-pressed={pins.includes(conv.id)} onClick={() => actions.togglePin(conv.id)}><Pin size={15} fill={pins.includes(conv.id) ? 'currentColor' : 'none'} /></IconButton>
-          <IconButton label={t.rename} onClick={() => { setName(conv.name); setEditing(true); }}><Pencil size={15}/></IconButton>
-          <IconButton label={t.exportConversation} disabled={!messages?.length} onClick={exportMessages}><Download size={16}/></IconButton>
+          {ws && <PermissionSwitch conv={conv} />}
+          {ws && (
+            <Button size="sm" variant={showChanges ? 'primary' : 'ghost'} onClick={() => setShowChanges(!showChanges)}>
+              <FileDiff size={14} strokeWidth={1.75} />
+              {t.changes}
+            </Button>
+          )}
           <IconButton label={t.searchMessages} aria-pressed={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}>
             <Search size={16} strokeWidth={1.75} />
           </IconButton>
-          <IconButton label={t.copyConversation} disabled={!messages?.length} onClick={copy}>
-            <Copy size={15} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label={t.deleteConversation} disabled={Boolean(state.busy[conv.id])} onClick={() => window.confirm(t.confirmDelete) && actions.deleteConversation(conv.id)}>
-            <Trash2 size={15} strokeWidth={1.75} />
-          </IconButton>
+          <MoreMenu items={menuItems} />
         </div>
       </header>
       {searchOpen && <div className="conv-search"><input className="input" type="search" autoFocus value={query} aria-label={t.searchMessages} placeholder={t.searchMessages} onChange={(e) => setQuery(e.target.value)} /><span>{visible.length} / {messages?.length || 0}</span><IconButton label={t.cancel} onClick={() => { setSearchOpen(false); setQuery(''); }}><X size={16} /></IconButton></div>}
 
       <RedlineTray />
 
-      <div className="feed" ref={feedRef} onScroll={onScroll}>
-        <div className="feed-inner">
-          {messages?.length === 0 && <p className="feed-empty">{t.emptyFeed}</p>}
-          {term && visible.length === 0 && <p className="feed-empty">{t.noMatches}</p>}
-          {visible.map((m) => <Message key={m.id} msg={m} member={members.get(m.senderRef)} />)}
+      <div className="conv-body">
+        <div className="conv-main">
+          <div className="feed" ref={feedRef} onScroll={onScroll}>
+            <div className="feed-inner">
+              {messages?.length === 0 && <p className="feed-empty">{ws ? t.taskEmptyFeed : t.emptyFeed}</p>}
+              {term && visible.length === 0 && <p className="feed-empty">{t.noMatches}</p>}
+              {visible.map((m) => <Message key={m.id} msg={m} member={members.get(m.senderRef)} />)}
+            </div>
+          </div>
+          {!following && <div className="jump-latest"><Button size="sm" onClick={() => { const el = feedRef.current; if (el) el.scrollTop = el.scrollHeight; stick.current = true; setFollowing(true); }}><ArrowDown size={14} />{t.latestMessage}</Button></div>}
+          <Composer conv={conv} />
         </div>
+        {ws && showChanges && <ChangesPanel conv={conv} onClose={() => setShowChanges(false)} />}
       </div>
-
-      {!following && <div className="jump-latest"><Button size="sm" onClick={() => { const el = feedRef.current; if (el) el.scrollTop = el.scrollHeight; stick.current = true; setFollowing(true); }}><ArrowDown size={14} />{t.latestMessage}</Button></div>}
-      <Composer conv={conv} />
     </div>
   );
 }

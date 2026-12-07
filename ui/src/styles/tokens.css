@@ -1,34 +1,51 @@
-/* Design tokens — mirrors DESIGN.md. Mobile (mobile/styles/tokens.scss) uses the same values. */
+/*
+ * Design tokens — mirrors DESIGN.md and the iOS app's AppPalette (porcelain light / OLED dark).
+ * Names are semantic; the --paper/--ink names are kept from v2.1 so existing components need no rewrite.
+ * Theme is chosen by the store: <html data-theme="light|dark"> (System follows prefers-color-scheme).
+ */
 :root {
-  --paper: #faf8f4;
-  --paper-2: #f3f0e9;
-  --paper-3: #ece7de;
-  --line: #e4ded3;
-  --line-strong: #d6cfc2;
+  color-scheme: light;
 
-  --ink: #1c1b18;
-  --ink-2: #5f5b53;
-  --ink-3: #8a857b;
+  /* surfaces */
+  --paper: #fcfcfc; /* canvas */
+  --paper-2: #f4f4f5; /* sidebar, grouped panels */
+  --paper-3: #ebebee; /* pressed / selected fill */
+  --surface: #ffffff; /* cards, inputs, composer */
+  --code-bg: #f4f4f5;
+  --scrim: rgb(252 252 252 / 0.72);
+  --scrim-soft: rgb(0 0 0 / 0.14);
+  --hover: rgb(0 0 0 / 0.045);
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
 
-  --accent: #2b4fd8;
-  --accent-ink: #1f3cb0;
-  --accent-soft: #e8edfc;
+  /* text */
+  --ink: #27272a;
+  --ink-2: #6f6f79;
+  --ink-3: #8a8a94;
 
-  --redline: #c43d22;
-  --redline-ink: #a3301a;
-  --redline-soft: #fbeae4;
-  --ok: #2e7a4e;
-  --ok-soft: #e3f1e8;
-  --warn: #a86a12;
-  --warn-soft: #f8eedc;
+  /* accent = actionable / selected */
+  --accent: #1b4ed8;
+  --accent-ink: #1740b8;
+  --accent-soft: #e0e6f7;
+  --on-accent: #ffffff;
+
+  /* redline = a human must decide; nothing else is red */
+  --redline: #c10007;
+  --redline-ink: #a00006;
+  --redline-soft: #fcebec;
+  --ok: #248c54;
+  --ok-ink: #1d7546;
+  --ok-soft: #e2f3e9;
+  --warn: #bb4d00;
+  --warn-soft: #fbeedf;
 
   --r-ctl: 8px;
   --r-panel: 12px;
 
-  --shadow-float: 0 12px 32px -12px rgb(28 27 24 / 0.22), 0 2px 6px -2px rgb(28 27 24 / 0.08);
-  --shadow-press: 0 1px 0 rgb(28 27 24 / 0.04);
+  --shadow-float: 0 12px 32px -12px rgb(0 0 0 / 0.18), 0 2px 6px -2px rgb(0 0 0 / 0.06);
+  --shadow-press: 0 1px 0 rgb(0 0 0 / 0.04);
 
-  --font: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Microsoft YaHei UI', 'Yu Gothic UI', sans-serif;
   --mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Consolas, monospace;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -41,4 +58,40 @@
   /* Movement distances (zeroed under prefers-reduced-motion in base.css) */
   --rise: 4px;
   --slide: 24px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --paper: #0a0a0a;
+  --paper-2: #111111;
+  --paper-3: #1c1c1e;
+  --surface: #141414;
+  --code-bg: #161617;
+  --scrim: rgb(0 0 0 / 0.55);
+  --scrim-soft: rgb(0 0 0 / 0.45);
+  --hover: rgb(255 255 255 / 0.06);
+  --line: #232325;
+  --line-strong: #333336;
+
+  --ink: #f5f5f5;
+  --ink-2: #9a9aa1;
+  --ink-3: #74747b;
+
+  --accent: #346bf1;
+  --accent-ink: #5b88f5;
+  --accent-soft: #121b34;
+  --on-accent: #ffffff;
+
+  --redline: #ff6467;
+  --redline-ink: #ff8a8c;
+  --redline-soft: #2a1013;
+  --ok: #38d17a;
+  --ok-ink: #2fb469;
+  --ok-soft: #0f2a1b;
+  --warn: #ffb900;
+  --warn-soft: #2a2108;
+
+  --shadow-float: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 2px 8px -2px rgb(0 0 0 / 0.5);
+  --shadow-press: 0 1px 0 rgb(0 0 0 / 0.4);
 }

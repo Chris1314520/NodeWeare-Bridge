@@ -50,12 +50,12 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 
 const PROVIDER_TINT: Record<string, string> = {
   claude: '#B8643F',
-  codex: '#1C1B18',
+  codex: '#7A7A85', // neutral: readable on both light and dark canvases
   gemini: '#2B4FD8',
-  cursor: '#3D3A35',
+  cursor: '#8A8A94',
   pi: '#6A4FB3',
   opencode: '#2E6F6A',
-  ollama: '#5F5B53',
+  ollama: '#8A857B',
   'openai-compat': '#2E7A4E',
   simulator: '#8A857B',
 };

@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Hash, Pin, Plus, Search, Settings2, ShieldAlert, Smartphone, Users } from 'lucide-react';
+import { FolderGit2, Hash, Pin, Plus, Search, Settings2, ShieldAlert, Smartphone, SquarePen, Users } from 'lucide-react';
 import { selectAgents, useStore } from '../state/store';
 import type { AgentInfo, Conversation } from '../types';
 import { AgentMark, IconButton } from './primitives';
@@ -21,12 +21,21 @@ function ConversationRow({ conv, active, busy, pinned, onSelect, rowRef }: {
         <span className="group-mark" aria-hidden>
           <Hash size={14} strokeWidth={2} />
         </span>
+      ) : conv.kind === 'task' ? (
+        <span className="group-mark task-mark" aria-hidden>
+          <FolderGit2 size={14} strokeWidth={1.75} />
+        </span>
       ) : (
         first && <AgentMark agent={first} size={24} />
       )}
       <span className="row-main">
         <span className="row-title">{conv.name}</span>
         {conv.kind === 'group' && <span className="row-sub">{format(t.members, { n: conv.members.length })}</span>}
+        {conv.kind === 'task' && conv.workspace && (
+          <span className="row-sub">
+            {first?.name} · {conv.workspace.isolated ? conv.workspace.branch?.replace(/^nodeweare\//, '') : conv.workspace.cwd.split(/[\/]/).filter(Boolean).pop()}
+          </span>
+        )}
       </span>
       {busy && <span className="busy-dot" aria-label={t.working} />}
       {pinned && <Pin size={12} className="pin-mark" aria-label={t.pinned} />}
@@ -49,7 +58,7 @@ function AgentRow({ agent }: { agent: AgentInfo }) {
   );
 }
 
-export function Sidebar({ onNewGroup, onSettings, onPair, onNavigate }: { onNewGroup: () => void; onSettings: () => void; onPair: () => void; onNavigate: () => void }) {
+export function Sidebar({ onNewTask, onNewGroup, onSettings, onPair, onNavigate }: { onNewTask: () => void; onNewGroup: () => void; onSettings: () => void; onPair: () => void; onNavigate: () => void }) {
   const { state, t, actions, pins } = useStore();
   const agents = selectAgents(state);
   const listRef = useRef<HTMLDivElement>(null);
@@ -83,6 +92,11 @@ export function Sidebar({ onNewGroup, onSettings, onPair, onNavigate }: { onNewG
         </svg>
         <span className="brand-name">NodeWeare</span>
         <span className={`conn ${state.online ? '' : 'is-off'}`} title={state.online ? state.device?.hostName : t.reconnecting} />
+      </button>
+
+      <button type="button" className="new-task-btn" onClick={onNewTask}>
+        <SquarePen size={15} strokeWidth={1.75} />
+        {t.newTask}
       </button>
 
       <div className="workspace-filter">

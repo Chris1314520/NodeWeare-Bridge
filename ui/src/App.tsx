@@ -6,12 +6,16 @@ import { ConversationView } from './components/ConversationView';
 import { Home } from './components/Home';
 import { RedlineTray } from './components/RedlineTray';
 import { NewGroupDialog } from './components/NewGroupDialog';
+import { NewTaskDialog } from './components/NewTaskDialog';
 import { SettingsSheet, type SettingsTab } from './components/SettingsSheet';
 import { Toasts } from './components/Toasts';
 
 export function App() {
   const { state, t } = useStore();
   const [groupOpen, setGroupOpen] = useState(false);
+  const [task, setTask] = useState<{ open: boolean; agentRef: string | null }>({ open: false, agentRef: null });
+  const openTask = useCallback((agentRef: string | null = null) => setTask({ open: true, agentRef }), []);
+  const closeTask = useCallback(() => setTask((s) => ({ ...s, open: false })), []);
   const [navOpen, setNavOpen] = useState(false);
   const [sheet, setSheet] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'pairing' });
   const active = state.conversations.find((c) => c.id === state.activeId) || null;
@@ -35,7 +39,7 @@ export function App() {
 
   return (
     <div className={`app ${navOpen ? 'nav-open' : ''}`}>
-      <Sidebar onNavigate={closeNav} onNewGroup={() => { closeNav(); setGroupOpen(true); }} onSettings={() => { closeNav(); openSheet('agents'); }} onPair={() => { closeNav(); openSheet('pairing'); }} />
+      <Sidebar onNavigate={closeNav} onNewTask={() => { closeNav(); openTask(); }} onNewGroup={() => { closeNav(); setGroupOpen(true); }} onSettings={() => { closeNav(); openSheet('agents'); }} onPair={() => { closeNav(); openSheet('pairing'); }} />
       {navOpen && <button className="nav-scrim" type="button" onClick={closeNav} aria-label={t.cancel} />}
       <main className="main">
         <div className="small-nav">
@@ -53,11 +57,12 @@ export function App() {
         ) : (
           <>
             <RedlineTray />
-            <Home onManage={() => openSheet('remote')} />
+            <Home onManage={() => openSheet('remote')} onNewTask={openTask} />
           </>
         )}
       </main>
       <NewGroupDialog open={groupOpen} onClose={closeGroup} />
+      <NewTaskDialog open={task.open} initialAgentRef={task.agentRef} onClose={closeTask} />
       <SettingsSheet open={sheet.open} tab={sheet.tab} onTab={(tab) => setSheet({ open: true, tab })} onClose={closeSheet} />
       <Toasts />
     </div>

@@ -5,14 +5,33 @@
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { dictionaries, format, type Dict, type Lang } from '../lib/i18n';
-import type { AgentInfo, GroupMode } from '../types';
+import type { AgentInfo, GroupMode, PermissionMode } from '../types';
 import { initialState, reducer, type State } from './reducer';
 
 const SETTLE_MS = 620; // matches the redline fold-away animation
 
+export type Appearance = 'system' | 'light' | 'dark';
+
+function initialLang(): Lang {
+  const saved = localStorage.getItem('nwb_lang');
+  if (saved === 'zh' || saved === 'en' || saved === 'ja') return saved;
+  const nav = (navigator.language || '').toLowerCase();
+  return nav.startsWith('ja') ? 'ja' : nav.startsWith('en') ? 'en' : 'zh';
+}
+
+/** Electron exposes a native folder picker through the preload bridge; the browser build falls back to typing. */
+export function nativeFolderPicker(): (() => Promise<string | null>) | null {
+  const bridge = (window as any).nodeweare;
+  return typeof bridge?.pickFolder === 'function' ? bridge.pickFolder : null;
+}
+
 function useWorkspace() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('nwb_lang') === 'en' ? 'en' : 'zh'));
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const [appearance, setAppearanceState] = useState<Appearance>(() => {
+    const saved = localStorage.getItem('nwb_theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  });
   const [pins, setPins] = useState<string[]>(() => {
     try { const value = JSON.parse(localStorage.getItem('nwb_pins') || '[]'); return Array.isArray(value) ? value.filter((id) => typeof id === 'string').slice(0, 100) : []; }
     catch { return []; }
@@ -107,6 +126,22 @@ function useWorkspace() {
         localStorage.setItem('nwb_lang', next);
         setLangState(next);
       },
+      setAppearance(next: Appearance) {
+        localStorage.setItem('nwb_theme', next);
+        setAppearanceState(next);
+      },
+      /** Creates a coding task in a folder (optionally an isolated worktree) and sends the first instruction. */
+      async createTask(input: { name: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode; prompt?: string }) {
+        const { prompt, ...task } = input;
+        const res = await attempt(() => api.createTask(task));
+        if (!res) return false;
+        await showConversation(res.conversation);
+        if (prompt?.trim()) await attempt(() => api.send(res.conversation.id, prompt.trim()));
+        return true;
+      },
+      setPermissionMode: (id: string, mode: PermissionMode) => attempt(() => api.setPermissionMode(id, mode)),
+      resetSession: (id: string) => attempt(() => api.resetSession(id), t.sessionReset),
+      commit: (id: string, message: string) => attempt(() => api.commit(id, message)),
       select,
       async openAgent(agent: AgentInfo) {
         if (agent.origin === 'local' && agent.authStatus !== 'ready') {
@@ -138,7 +173,7 @@ function useWorkspace() {
       setAway: (enabled: boolean) => attempt(() => api.setAway(enabled)),
       resetPairing: () => attempt(() => api.resetPairing(), t.pairingResetDone),
       scanAgents: () => attempt(() => api.scanAgents()),
-      shareAgent: (ref: string, shared: boolean) => attempt(() => api.shareAgent(ref, shared)),
+      shareAgent: (ref: string, shared: boolean, folder?: string) => attempt(() => api.shareAgent(ref, shared, folder)),
       openLogin: (ref: string) => attempt(() => api.openLogin(ref)),
       addApi: (p: { name: string; baseUrl: string; apiKey: string; model: string }) => attempt(() => api.addCustomProvider(p), t.apiSaved),
       removeApi: (id: string) => attempt(() => api.deleteCustomProvider(id)),
@@ -158,7 +193,23 @@ function useWorkspace() {
   }, [t]);
 
   useEffect(() => { try { localStorage.setItem('nwb_pins', JSON.stringify(pins)); } catch {} }, [pins]);
-  return { state, actions, t, lang, pins, drafts };
+
+  // Appearance: follow the OS unless pinned, like the iOS app.
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const dark = appearance === 'dark' || (appearance === 'system' && media.matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    };
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [appearance]);
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
+  }, [lang]);
+
+  return { state, actions, t, lang, appearance, pins, drafts };
 }
 
 type Workspace = ReturnType<typeof useWorkspace>;

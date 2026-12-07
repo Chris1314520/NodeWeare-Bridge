@@ -2,7 +2,7 @@
  * Typed client for the loopback Admin API. Every request is JSON — the host rejects
  * anything else, which is what keeps cross-site pages from driving local agents.
  */
-import type { AgentInfo, Bootstrap, ChatMessage, Conversation, DeviceInfo, GroupMode, RemotePeerInfo, AccountInfo } from '../types';
+import type { AgentInfo, Bootstrap, ChangedFile, ChatMessage, Conversation, DeviceInfo, FolderInfo, GroupMode, PermissionMode, RemotePeerInfo, AccountInfo } from '../types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -35,7 +35,8 @@ export const api = {
   resetPairing: () => request<{ device: DeviceInfo }>('POST', '/api/pairing/reset'),
 
   scanAgents: () => request<{ localAgents: AgentInfo[] }>('POST', '/api/providers/scan'),
-  shareAgent: (ref: string, shared: boolean) => request<{ localAgents: AgentInfo[] }>('POST', '/api/providers/share', { ref, shared }),
+  shareAgent: (ref: string, shared: boolean, folder?: string) =>
+    request<{ localAgents: AgentInfo[] }>('POST', '/api/providers/share', { ref, shared, ...(folder ? { folder } : {}) }),
   addCustomProvider: (p: { name: string; baseUrl: string; apiKey: string; model: string }) =>
     request<{ localAgents: AgentInfo[] }>('POST', '/api/providers/custom', p),
   deleteCustomProvider: (id: string) => request<{ localAgents: AgentInfo[] }>('DELETE', `/api/providers/custom/${enc(id)}`),
@@ -59,6 +60,16 @@ export const api = {
   messages: (id: string) => request<{ messages: ChatMessage[] }>('GET', `/api/conversations/${enc(id)}/messages`),
   send: (id: string, content: string) => request('POST', `/api/conversations/${enc(id)}/messages`, { content }),
   stop: (id: string) => request('POST', `/api/conversations/${enc(id)}/stop`),
+
+  inspectFolder: (path: string) => request<{ folder: FolderInfo }>('POST', '/api/workspace/inspect', { path }),
+  createTask: (t: { name: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode }) =>
+    request<{ conversation: Conversation }>('POST', '/api/conversations/task', t),
+  setPermissionMode: (id: string, permissionMode: PermissionMode) =>
+    request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, { permissionMode }),
+  changes: (id: string) => request<{ isGit: boolean; branch?: string; files: ChangedFile[] }>('GET', `/api/conversations/${enc(id)}/changes`),
+  diff: (id: string, file: string) => request<{ diff: string }>('GET', `/api/conversations/${enc(id)}/diff?file=${enc(file)}`),
+  commit: (id: string, message: string) => request<{ sha: string; files: number }>('POST', `/api/conversations/${enc(id)}/commit`, { message }),
+  resetSession: (id: string) => request<{ conversation: Conversation }>('POST', `/api/conversations/${enc(id)}/reset-session`),
 
   decide: (id: string, approved: boolean, note = '') => request('POST', `/api/approvals/${enc(id)}/decide`, { approved, note }),
 };

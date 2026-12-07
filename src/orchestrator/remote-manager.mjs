@@ -15,9 +15,19 @@ import { createDeltaCoalescer } from '../util/coalesce.mjs';
 
 const DELTA_FLUSH_MS = 60;
 const MAX_REMOTE_REQUEST_JSON_BYTES = 40_000; // Leaves headroom for AES-GCM + base64url under 64 KiB wire cap.
-// Shared room credentials are not per-device permissions. No host-tool-capable CLI
-// may be exposed through a pairing until a separate enforced sandbox exists.
-export const canShareRemoteAgent = (agent) => ['simulator', 'ollama', 'openai-compat'].includes(agent?.provider);
+// Shared room credentials are not per-device permissions, so remote callers never get write or shell access.
+//   text providers    -> plain chat, as before
+//   session providers -> Claude Code / Codex in an enforced READ-ONLY session confined to one folder the
+//                        owner explicitly shared (see agents/policy.mjs `readOnly`)
+export const TEXT_PROVIDERS = new Set(['simulator', 'ollama', 'openai-compat']);
+export const READONLY_SESSION_PROVIDERS = new Set(['claude', 'codex']);
+/** Whether a catalog entry from another computer is a kind we accept (no local folder info is sent). */
+export const isRemoteCatalogProvider = (provider) => TEXT_PROVIDERS.has(provider) || READONLY_SESSION_PROVIDERS.has(provider);
+/** Whether THIS computer may expose a local agent to paired devices. */
+export const canShareRemoteAgent = (agent) =>
+  TEXT_PROVIDERS.has(agent?.provider) || (READONLY_SESSION_PROVIDERS.has(agent?.provider) && Boolean(agent?.sharedFolder));
+/** Text-only agents cannot touch the machine, so room-side (phone) approvals are acceptable for them. */
+export const isTextOnlyAgent = (agent) => TEXT_PROVIDERS.has(agent?.provider);
 export function boundedReply(value) {
   let text = String(value ?? '');
   if (Buffer.byteLength(JSON.stringify(text), 'utf8') <= 30_000) return text;
@@ -166,6 +176,7 @@ export class RemotePeerManager extends EventEmitter {
         provider: a.provider,
         model: a.model || null,
         capabilities: a.capabilities || [],
+        ...(READONLY_SESSION_PROVIDERS.has(a.provider) ? { access: 'read-only' } : {}),
       }));
     await this.hostClient
       .sendEncrypted(
@@ -333,7 +344,7 @@ export class RemotePeerManager extends EventEmitter {
         entry.meta.hostName = String(payload.hostName || entry.meta.hostName).slice(0, 128);
         const catalogDeviceId = String(payload.deviceId || peerId).slice(0, 64);
         entry.agents = (Array.isArray(payload.agents) ? payload.agents : [])
-          .filter((a) => a && typeof a.id === 'string' && canShareRemoteAgent(a))
+          .filter((a) => a && typeof a.id === 'string' && isRemoteCatalogProvider(a.provider))
           .slice(0, 64)
           .map((a) => {
             const cleanId = a.id.slice(0, 64);
@@ -353,6 +364,7 @@ export class RemotePeerManager extends EventEmitter {
               hostName: entry.meta.hostName,
               authStatus: 'ready',
               capabilities: Array.isArray(a.capabilities) ? a.capabilities.slice(0, 16).map((c) => String(c).slice(0, 48)) : [],
+              ...(READONLY_SESSION_PROVIDERS.has(a.provider) ? { access: 'read-only' } : {}),
             };
           });
         if (entry.meta.persist) {

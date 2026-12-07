@@ -17,7 +17,11 @@ const output = await packager({
   ignore: (sourcePath) => {
     const rel = sourcePath.replace(/^\/+/, '').split('/');
     if (!rel[0]) return false;
-    return !allowed.has(rel[0]) || (rel[0] === 'node_modules' && ['electron', '@electron', '@electron-internal', '.bin', '.package-lock.json'].includes(rel[1]));
+    if (!allowed.has(rel[0])) return true;
+    if (rel[0] !== 'node_modules') return false;
+    if (['electron', '@electron', '@electron-internal', '.bin', '.package-lock.json'].includes(rel[1])) return true;
+    // The Agent SDK's bundled Claude binary (~360 MB): NodeWeare drives the user's own signed-in `claude`.
+    return rel[1] === '@anthropic-ai' && /^claude-agent-sdk-/.test(rel[2] || '');
   }
 });
 if (!output.length) throw new Error('Desktop packager produced no output directory.');

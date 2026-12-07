@@ -147,7 +147,7 @@
   transition: background var(--t-fast);
 }
 .row:hover {
-  background: rgb(28 27 24 / 0.04);
+  background: var(--hover);
 }
 .row.is-active:hover {
   background: transparent;
@@ -223,7 +223,7 @@
   transition: background var(--t-fast);
 }
 .foot-btn:hover {
-  background: rgb(28 27 24 / 0.05);
+  background: var(--hover);
 }
 
 /* ---------- Main ---------- */
@@ -317,7 +317,7 @@
 }
 .quick-agent:hover {
   border-color: var(--line-strong);
-  background: #fff;
+  background: var(--surface);
 }
 .quick-arrow {
   color: var(--ink-3);
@@ -350,7 +350,7 @@
   .small-nav { display: flex; align-items: center; gap: 10px; height: 44px; flex: none; padding: 0 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
   .small-nav button { min-width: 36px; min-height: 36px; display: grid; place-items: center; }
   .nav-open .sidebar { position: fixed; inset: 0 auto 0 0; width: min(280px, 85vw); z-index: 31; display: flex; }
-  .nav-open .nav-scrim { display: block; position: fixed; inset: 0; background: rgb(28 27 24 / .28); z-index: 30; }
+  .nav-open .nav-scrim { display: block; position: fixed; inset: 0; background: var(--scrim-soft); z-index: 30; }
   .home-inner {
     padding: 40px 20px;
   }

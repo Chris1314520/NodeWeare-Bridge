@@ -81,17 +81,24 @@ export class GroupRouter {
    *     conversationId: string,
    *     messages: Array<{role: string, name: string, content: string}>,
    *     systemPrompt: string,
+   *     conversation: object,
+   *     messages: Array<{role: string, name: string, content: string}>,
+   *     systemPrompt: string,
    *     signal: AbortSignal,
-   *     onDelta: (chunk: string) => void
-   *   }) => Promise<string>,
+   *     onDelta: (chunk: string) => void,
+   *     onTool: (tool: object) => void,
+   *   }) => Promise<string | { text: string, sessionId?: string|null, usage?: object|null }>,
    *   requestApprovalGate?: (args: { conversationId: string, agentMember: object, prompt: string, risk: object }) => Promise<{ approved: boolean, note?: string, approvalId?: string }>,
+   *   skipPromptGate?: (conv: object, member: object) => boolean,
    *   onEvent?: (evt: object) => void
    * }} deps
    */
-  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, onEvent = () => {} }) {
+  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, skipPromptGate = () => false, onEvent = () => {} }) {
     this.chatStore = chatStore;
     this.executeAgentTurn = executeAgentTurn;
     this.requestApprovalGate = requestApprovalGate;
+    // Agents whose every tool call passes the redline (Claude sessions) don't need the coarse prompt gate.
+    this.skipPromptGate = skipPromptGate;
     this.onEvent = onEvent;
     /** conversationId -> controller and completion of the run currently in flight */
     this.runs = new Map();
@@ -168,7 +175,7 @@ export class GroupRouter {
   async _route(conv, humanMsg, signal) {
     const ctx = { conv, signal };
 
-    if (conv.kind === 'dm') {
+    if (conv.kind === 'dm' || conv.kind === 'task') {
       const target = conv.members[0];
       if (target) await this._turn(ctx, { member: target, trigger: humanMsg, hopCount: 0, systemPrompt: '' });
       return null;
@@ -253,7 +260,8 @@ export class GroupRouter {
   async _turn({ conv, signal }, { member, trigger, hopCount, systemPrompt }) {
     if (signal.aborted) return null;
     const risk = classifyRisk({ command: trigger.content, action: trigger.content });
-    const gated = risk.requiresApprovalByDefault && typeof this.requestApprovalGate === 'function';
+    const gated =
+      risk.requiresApprovalByDefault && typeof this.requestApprovalGate === 'function' && !this.skipPromptGate(conv, member);
 
     const placeholder = this.chatStore.addMessage({
       conversationId: conv.id,
@@ -314,28 +322,47 @@ export class GroupRouter {
       this.onEvent({ type: 'message.delta', messageId, conversationId: conv.id, delta });
     }, DELTA_FLUSH_MS);
 
+    // Tool timeline (Bash / Edit / Read ...) for session agents, persisted on the message as meta.tools.
+    const tools = [];
+    const onTool = (tool) => {
+      if (!tool?.id) return;
+      const idx = tools.findIndex((t) => t.id === tool.id);
+      const next = idx === -1 ? { ...tool, at: Date.now() } : { ...tools[idx], ...tool };
+      if (idx === -1) tools.push(next);
+      else tools[idx] = next;
+      if (tools.length > 200) tools.shift();
+      this.chatStore.updateMessage(messageId, { meta: { tools } });
+      this.onEvent({ type: 'message.tool', messageId, conversationId: conv.id, tool: next });
+    };
+
     const finish = (patch) => {
       deltas.flush();
-      const updated = this.chatStore.updateMessage(messageId, patch);
+      const updated = this.chatStore.updateMessage(messageId, { ...patch, ...(tools.length || patch.meta ? { meta: { ...(patch.meta || {}), tools } } : {}) });
       this._emit('message.updated', updated);
       return updated;
     };
 
     try {
       if (signal.aborted) return finish({ content: acc, status: 'stopped' });
-      const finalText = await this.executeAgentTurn({
+      const out = await this.executeAgentTurn({
         agentRef: member.ref,
         conversationId: conv.id,
+        conversation: conv,
         messages: history,
         systemPrompt,
         signal,
+        onTool,
         onDelta: (chunk) => {
           acc += chunk;
           deltas.push(chunk);
         },
       });
+      const finalText = typeof out === 'string' ? out : out?.text;
+      const usage = typeof out === 'object' && out?.usage ? out.usage : null;
       if (signal.aborted) return finish({ content: acc, status: 'stopped' });
-      return finish({ content: finalText || acc || '(Empty response)', status: 'done' });
+      // Prefer the streamed text when it is the fuller record (session agents stream every text block).
+      const content = acc.trim().length >= String(finalText || '').trim().length ? acc.trim() : finalText;
+      return finish({ content: content || '(Empty response)', status: 'done', ...(usage ? { meta: { usage } } : {}) });
     } catch (err) {
       const message = err?.message || String(err);
       if (signal.aborted || ABORTED_RE.test(message)) return finish({ content: acc, status: 'stopped' });

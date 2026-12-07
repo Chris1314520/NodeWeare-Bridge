@@ -58,9 +58,9 @@ struct AgentsView: View {
                 }
 
                 Text(lang.t(
-                    "仅展示电脑端主动共享的纯文本 Agent，本机命令行与文件系统仍由桌面端红线保护。",
-                    jp: "PC 側で共有を許可したテキスト Agent のみ表示されます。シェルやファイル操作はデスクトップの安全ルールで保護されます。",
-                    en: "Only text-only agents shared from your desktop appear here. Shell and filesystem access remain protected on your PC."
+                    "仅展示电脑端主动共享的 Agent。Claude Code、Codex 只能只读访问电脑指定的文件夹，不能改文件或执行命令。",
+                    jp: "PC 側で共有を許可した Agent のみ表示されます。Claude Code と Codex は指定フォルダの読み取りのみ可能で、編集やコマンド実行はできません。",
+                    en: "Only agents your desktop shares appear here. Claude Code and Codex can only read the folder your PC shared: no edits, no commands."
                 ))
                     .font(.caption)
                     .foregroundStyle(palette.inkTertiary)
@@ -324,6 +324,8 @@ struct AgentsView: View {
         case "ollama": return "Ollama"
         case "openai-compat": return "API"
         case "simulator": return "Demo"
+        case "claude": return "Claude Code · Read-only"
+        case "codex": return "Codex · Read-only"
         default: return provider
         }
     }

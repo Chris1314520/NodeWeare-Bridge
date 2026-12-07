@@ -53,6 +53,16 @@ export class ChatStore {
         last_seen INTEGER NOT NULL
       );
     `);
+    // v2.3 additive columns: conversation workspaces / permission mode / provider sessions, message tool timeline.
+    this._ensureColumn('conversations', 'workspace_json', 'TEXT');
+    this._ensureColumn('conversations', 'permission_mode', "TEXT NOT NULL DEFAULT 'edits'");
+    this._ensureColumn('conversations', 'sessions_json', "TEXT NOT NULL DEFAULT '{}'");
+    this._ensureColumn('messages', 'meta_json', 'TEXT');
+  }
+
+  _ensureColumn(table, column, ddl) {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    if (!cols.includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   }
 
   close() {
@@ -70,6 +80,9 @@ export class ChatStore {
       maxAutoHops: row.max_auto_hops,
       members: JSON.parse(row.members_json),
       unread: Boolean(row.unread),
+      workspace: row.workspace_json ? JSON.parse(row.workspace_json) : null,
+      permissionMode: row.permission_mode || 'edits',
+      sessions: JSON.parse(row.sessions_json || '{}'),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -88,6 +101,7 @@ export class ChatStore {
       status: row.status,
       hopCount: row.hop_count,
       approvalId: row.approval_id,
+      meta: row.meta_json ? JSON.parse(row.meta_json) : null,
       createdAt: row.created_at,
     };
   }
@@ -146,7 +160,43 @@ export class ChatStore {
     return this.getConversation(id);
   }
 
-  updateConversation(id, { name, mode, leadRef, maxAutoHops, members, unread }) {
+  /**
+   * A task: one coding agent working in one workspace (T3 Code "thread" / Orca "workspace").
+   * Unlike DMs there can be many tasks per agent, each with its own folder, session and permission mode.
+   */
+  createTask({ name, member, workspace, permissionMode = 'edits' }) {
+    const cleanName = String(name || '').trim().slice(0, 64);
+    if (!cleanName) throw new Error('Task name is required.');
+    if (!member?.ref) throw new Error('Pick an agent for the task.');
+    if (!workspace?.cwd) throw new Error('Pick a folder for the task.');
+    const id = `task_${crypto.randomUUID().slice(0, 12)}`;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at, workspace_json, permission_mode)
+         VALUES (?, 'task', ?, 'directed', ?, 1, ?, 0, ?, ?, ?, ?)`,
+      )
+      .run(id, cleanName, member.ref, JSON.stringify([member]), now, now, JSON.stringify(workspace), permissionMode);
+    return this.getConversation(id);
+  }
+
+  /** Remembers a provider session id (Claude session / Codex thread) per agent, for resume. */
+  setSession(conversationId, agentRef, sessionId) {
+    const cur = this.getConversation(conversationId);
+    if (!cur) return null;
+    const sessions = { ...cur.sessions };
+    if (sessionId) sessions[agentRef] = sessionId;
+    else delete sessions[agentRef];
+    this.db.prepare('UPDATE conversations SET sessions_json = ? WHERE id = ?').run(JSON.stringify(sessions), conversationId);
+    return this.getConversation(conversationId);
+  }
+
+  setWorkspace(conversationId, workspace) {
+    this.db.prepare('UPDATE conversations SET workspace_json = ?, updated_at = ? WHERE id = ?').run(workspace ? JSON.stringify(workspace) : null, Date.now(), conversationId);
+    return this.getConversation(conversationId);
+  }
+
+  updateConversation(id, { name, mode, leadRef, maxAutoHops, members, unread, permissionMode }) {
     const cur = this.getConversation(id);
     if (!cur) throw new Error('Conversation not found.');
     const nextMode = mode && ['directed', 'coordinator', 'handoff'].includes(mode) ? mode : cur.mode;
@@ -170,7 +220,7 @@ export class ChatStore {
     this.db
       .prepare(
         `UPDATE conversations
-         SET name = ?, mode = ?, lead_ref = ?, max_auto_hops = ?, members_json = ?, unread = ?, updated_at = ?
+         SET name = ?, mode = ?, lead_ref = ?, max_auto_hops = ?, members_json = ?, unread = ?, permission_mode = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -180,6 +230,7 @@ export class ChatStore {
         nextHops,
         JSON.stringify(safeMembers),
         nextUnread,
+        ['supervised', 'edits', 'full'].includes(permissionMode) ? permissionMode : cur.permissionMode,
         Date.now(),
         id,
       );
@@ -225,15 +276,16 @@ export class ChatStore {
     return this.getMessage(id);
   }
 
-  updateMessage(id, { content, status, approvalId }) {
+  updateMessage(id, { content, status, approvalId, meta }) {
     const cur = this.getMessage(id);
     if (!cur) return null;
     this.db
-      .prepare('UPDATE messages SET content = ?, status = ?, approval_id = ? WHERE id = ?')
+      .prepare('UPDATE messages SET content = ?, status = ?, approval_id = ?, meta_json = ? WHERE id = ?')
       .run(
         content !== undefined ? content : cur.content,
         status !== undefined ? status : cur.status,
         approvalId !== undefined ? approvalId : cur.approvalId,
+        meta !== undefined ? (meta ? JSON.stringify(meta) : null) : cur.meta ? JSON.stringify(cur.meta) : null,
         id,
       );
     return this.getMessage(id);
@@ -249,8 +301,8 @@ export class ChatStore {
     const rows = this.db
       .prepare(
         `SELECT * FROM (
-           SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?
-         ) ORDER BY created_at ASC`,
+           SELECT rowid AS seq, * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, seq DESC LIMIT ?
+         ) ORDER BY created_at ASC, seq ASC`,
       )
       .all(conversationId, safeLimit);
     return rows.map((r) => this._decodeMsg(r));

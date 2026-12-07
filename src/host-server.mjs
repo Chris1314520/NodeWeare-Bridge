@@ -24,7 +24,10 @@ import { runProviderTurn, launchProviderInteractiveLogin } from './providers/run
 import { getAccount, signInWithGhCli, signInLocalProfile, signOutAccount } from './auth/account.mjs';
 import { ChatStore } from './orchestrator/chat-store.mjs';
 import { GroupRouter } from './orchestrator/group-router.mjs';
-import { RemotePeerManager, canShareRemoteAgent } from './orchestrator/remote-manager.mjs';
+import { RemotePeerManager, canShareRemoteAgent, isTextOnlyAgent, READONLY_SESSION_PROVIDERS } from './orchestrator/remote-manager.mjs';
+import { runAgentTurn, supportsSessions } from './agents/engine.mjs';
+import { PERMISSION_MODES, REASON_LABELS, normalizeMode } from './agents/policy.mjs';
+import { inspectFolder, createWorktree, removeWorktreeIfClean, listChanges, fileDiff, commitAll } from './workspace/git-workspace.mjs';
 import { BridgeStore } from './store.mjs';
 import { classifyRisk } from './risk.mjs';
 import { HttpError, guardAdminRequest, sendJson } from './host/http.mjs';
@@ -62,13 +65,40 @@ function memberOf(agent) {
   };
 }
 
-function restrictRemoteSharing(agents) {
-  return agents.map((agent) => ({
-    ...agent,
-    remoteShareAllowed: canShareRemoteAgent(agent),
-    sharedToRemote: canShareRemoteAgent(agent) && agent.sharedToRemote,
-  }));
+/** Attaches the owner's shared folder (session agents only) and drops sharing the policy can't honour. */
+function restrictRemoteSharing(agents, sharedFolders = {}) {
+  return agents.map((raw) => {
+    const sharedFolder = READONLY_SESSION_PROVIDERS.has(raw.provider) ? sharedFolders[raw.ref] || null : null;
+    const agent = { ...raw, sharedFolder };
+    return {
+      ...agent,
+      remoteShareAllowed: isTextOnlyAgent(agent) || READONLY_SESSION_PROVIDERS.has(agent.provider),
+      remoteAccess: READONLY_SESSION_PROVIDERS.has(agent.provider) ? 'read-only' : isTextOnlyAgent(agent) ? 'chat' : null,
+      sharedToRemote: canShareRemoteAgent(agent) && agent.sharedToRemote,
+    };
+  });
 }
+
+/**
+ * Turns requested by OTHER devices (paired PCs, phones). Session agents run read-only, confined to the
+ * folder their owner shared; nothing a remote caller sends can edit files or run commands here.
+ */
+function runRemoteSafeTurn({ agent, messages, systemPrompt, onDelta, signal }) {
+  if (supportsSessions(agent)) {
+    if (!agent.sharedFolder) return Promise.reject(new Error('This agent has no shared folder.'));
+    return runAgentTurn({
+      agent,
+      messages,
+      systemPrompt,
+      onDelta,
+      signal,
+      workspace: { cwd: agent.sharedFolder, readOnly: true, mode: 'supervised' },
+    }).then((r) => r.text);
+  }
+  return runProviderTurn({ agent, messages, systemPrompt, onDelta, signal });
+}
+
+const MAX_RECENT_FOLDERS = 8;
 
 export async function createNodeWeareHost({
   host = '127.0.0.1',
@@ -86,7 +116,7 @@ export async function createNodeWeareHost({
   const events = createEventHub();
   const broadcast = (evt) => events.broadcast(evt);
 
-  let localAgents = restrictRemoteSharing(await scanLocalAgents({ sharedIds: profile.sharedAgents }));
+  let localAgents = restrictRemoteSharing(await scanLocalAgents({ sharedIds: profile.sharedAgents }), profile.sharedFolders);
   let publicOrigin = `http://127.0.0.1:${port}`;
   let relayWsUrl = null;
   let tunnel = null;
@@ -114,7 +144,7 @@ export async function createNodeWeareHost({
     chatStore,
     turnStore: new BridgeStore(dbPath === ':memory:' ? ':memory:' : getLedgerPath('remote-turns')),
     getLocalAgents: async () => localAgents,
-    runLocalAgentTurn: (args) => runProviderTurn(args),
+    runLocalAgentTurn: (args) => runRemoteSafeTurn(args),
     authorizeIncomingTurn: async ({ agent, prompt, senderId, signal }) => {
       if (!canShareRemoteAgent(agent)) return { approved: false, note: 'Remote tool execution is not permitted.' };
       const risk = classifyRisk({ command: prompt, action: prompt });
@@ -164,9 +194,11 @@ export async function createNodeWeareHost({
         risk,
         conversationId,
         signal,
-        allowRoomDecision: canShareRemoteAgent(agentMember),
+        allowRoomDecision: isTextOnlyAgent(agentMember),
       }),
-    executeAgentTurn: async ({ agentRef, messages, systemPrompt, onDelta, signal }) => {
+    // Claude sessions put every tool call through the redline, so a scary-looking prompt alone needn't block.
+    skipPromptGate: (conv, member) => member.origin !== 'remote' && member.provider === 'claude' && Boolean(conv.workspace?.cwd),
+    executeAgentTurn: async ({ agentRef, conversation, messages, systemPrompt, onDelta, onTool, signal }) => {
       const agent = resolveAgent(agentRef);
       if (!agent) throw new Error(`Agent "${agentRef}" is offline or unavailable.`);
       if (agent.origin === 'remote') {
@@ -181,6 +213,39 @@ export async function createNodeWeareHost({
       }
       if (agent.authStatus !== 'ready') {
         throw new Error(`"${agent.name}" needs login first (${agent.loginCommand || 'configure API key in Agent Manager'}).`);
+      }
+      const ws = conversation?.workspace;
+      if (ws?.cwd && supportsSessions(agent)) {
+        if (!(await inspectFolder(ws.cwd)).exists) throw new Error(`The task folder no longer exists: ${ws.cwd}`);
+        return runAgentTurn({
+          agent,
+          messages,
+          systemPrompt,
+          onDelta,
+          onTool,
+          signal,
+          workspace: {
+            cwd: ws.cwd,
+            mode: conversation.permissionMode,
+            resumeId: conversation.sessions?.[agent.ref] || null,
+          },
+          onSession: (sessionId) => chatStore.setSession(conversation.id, agent.ref, sessionId),
+          authorize: ({ toolName, summary, risk, reason }) =>
+            approvalGate.request({
+              agentName: agent.name,
+              hostName: profile.hostName,
+              title: `[${agent.name}] ${toolName}: ${summary}`.slice(0, 200),
+              summary: conversation.name,
+              command: summary,
+              // A redline hit carries its own reasons; otherwise explain which permission mode asked.
+              risk: risk.requiresApprovalByDefault
+                ? risk
+                : { level: risk.level === 'LOW' ? 'MEDIUM' : risk.level, reasons: [...(risk.reasons || []), REASON_LABELS[reason] || REASON_LABELS.command] },
+              conversationId: conversation.id,
+              signal,
+              allowRoomDecision: false,
+            }),
+        });
       }
       return runProviderTurn({ agent, messages, systemPrompt, onDelta, signal });
     },
@@ -200,7 +265,7 @@ export async function createNodeWeareHost({
     getProfile: () => profile,
     setAwayMode,
     getLocalAgents: () => localAgents,
-    runAgentTurn: (args) => runProviderTurn(args),
+    runAgentTurn: (args) => runRemoteSafeTurn(args),
   });
 
   async function startHostRoom() {
@@ -209,7 +274,7 @@ export async function createNodeWeareHost({
   }
 
   async function publishAgents(next) {
-    localAgents = restrictRemoteSharing(next);
+    localAgents = restrictRemoteSharing(next, profile.sharedFolders);
     await remoteManager.publishLocalCatalog();
     broadcast({ type: 'providers.updated', localAgents });
     return localAgents;
@@ -248,6 +313,8 @@ export async function createNodeWeareHost({
         remoteAgents: remoteManager.listPulledRemoteAgents(),
         conversations: chatStore.listConversations(),
         busyConversations: groupRouter.listBusy(),
+        recentFolders: profile.recentFolders || [],
+        permissionModes: PERMISSION_MODES,
         pendingApprovals: approvalStore.list({ kind: 'approval', state: 'pending', limit: 30 }),
       };
     },
@@ -278,15 +345,94 @@ export async function createNodeWeareHost({
       return publishAgents(applySharing(scanned, profile.sharedAgents));
     },
 
-    async setAgentShared(ref, shared) {
+    async setAgentShared(ref, shared, folder = null) {
       const agent = localAgents.find((a) => a.ref === ref);
       if (!agent) throw new HttpError(404, 'Agent not found.');
-      if (shared && !canShareRemoteAgent(agent)) throw new HttpError(403, 'Remote use is disabled for this tool-capable provider.');
+      const sharedFolders = { ...(profile.sharedFolders || {}) };
+      if (READONLY_SESSION_PROVIDERS.has(agent.provider)) {
+        if (shared) {
+          const info = await inspectFolder(folder || sharedFolders[ref]);
+          if (!info.exists) throw new HttpError(400, 'Pick the folder remote devices may read.');
+          sharedFolders[ref] = info.path;
+        } else delete sharedFolders[ref];
+      }
+      if (shared && !canShareRemoteAgent({ ...agent, sharedFolder: sharedFolders[ref] })) {
+        throw new HttpError(403, 'Remote use is disabled for this provider.');
+      }
       const next = new Set(profile.sharedAgents || []);
       if (shared) next.add(ref);
       else next.delete(ref);
-      patchProfile({ sharedAgents: Array.from(next) });
+      patchProfile({ sharedAgents: Array.from(next), sharedFolders });
       return publishAgents(applySharing(localAgents, profile.sharedAgents));
+    },
+
+    // ---------- Workspaces & tasks (T3 Code threads / Orca worktrees) ----------
+    inspectWorkspace: (path) => inspectFolder(path),
+
+    async createTask({ name, agentRef, cwd, isolate = false, permissionMode }) {
+      const agent = resolveAgent(String(agentRef || ''));
+      if (!agent || agent.origin !== 'local') throw new HttpError(404, 'Pick a local agent.');
+      if (!supportsSessions(agent)) throw new HttpError(400, `${agent.name} cannot work in a folder yet; use chat instead.`);
+      if (agent.authStatus !== 'ready') throw new HttpError(400, `"${agent.name}" needs sign-in first.`);
+      const info = await inspectFolder(cwd);
+      if (!info.exists) throw new HttpError(400, 'That folder does not exist.');
+      let workspace = { cwd: info.path, root: info.path, isGit: info.isGit, branch: info.branch || null, isolated: false };
+      if (isolate) {
+        if (!info.isGit) throw new HttpError(400, 'Only git repositories can be isolated in a worktree.');
+        try {
+          const wt = await createWorktree({ repoRoot: info.repoRoot, label: name });
+          workspace = { cwd: wt.path, root: wt.repoRoot, isGit: true, branch: wt.branch, baseBranch: wt.baseBranch, isolated: true };
+        } catch (err) {
+          throw new HttpError(400, err.message);
+        }
+      }
+      let conversation;
+      try {
+        conversation = chatStore.createTask({ name, member: memberOf(agent), workspace, permissionMode: normalizeMode(permissionMode) });
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      const recent = [info.path, ...(profile.recentFolders || []).filter((p) => p !== info.path)].slice(0, MAX_RECENT_FOLDERS);
+      patchProfile({ recentFolders: recent });
+      broadcast({ type: 'conversation.updated', conversation });
+      return conversation;
+    },
+
+    async changes(id) {
+      const conv = chatStore.getConversation(id);
+      if (!conv?.workspace?.cwd) throw new HttpError(404, 'This conversation has no workspace.');
+      return listChanges(conv.workspace.cwd);
+    },
+
+    async diff(id, file) {
+      const conv = chatStore.getConversation(id);
+      if (!conv?.workspace?.cwd) throw new HttpError(404, 'This conversation has no workspace.');
+      try {
+        return { diff: await fileDiff(conv.workspace.cwd, String(file || '')) };
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+    },
+
+    async commit(id, message) {
+      const conv = chatStore.getConversation(id);
+      if (!conv?.workspace?.isGit) throw new HttpError(400, 'This workspace is not a git repository.');
+      if (groupRouter.listBusy().includes(id)) throw new HttpError(409, 'Wait for the agent to finish first.');
+      try {
+        return await commitAll(conv.workspace.cwd, message);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+    },
+
+    /** Forget provider sessions so the next turn starts with a fresh agent context. */
+    resetSessions(id) {
+      const conv = chatStore.getConversation(id);
+      if (!conv) throw new HttpError(404, 'Conversation not found.');
+      for (const ref of Object.keys(conv.sessions || {})) chatStore.setSession(id, ref, null);
+      const conversation = chatStore.getConversation(id);
+      broadcast({ type: 'conversation.updated', conversation });
+      return conversation;
     },
 
     async saveCustomProvider(input) {
@@ -431,10 +577,14 @@ export async function createNodeWeareHost({
       return conversation;
     },
 
-    deleteConversation(id) {
+    async deleteConversation(id) {
+      const conv = chatStore.getConversation(id);
       groupRouter.stop(id);
+      let worktree = null;
+      if (conv?.workspace?.isolated) worktree = await removeWorktreeIfClean({ repoRoot: conv.workspace.root, path: conv.workspace.cwd });
       chatStore.deleteConversation(id);
       broadcast({ type: 'conversation.deleted', id });
+      return { worktree };
     },
 
     sendMessage(conversationId, input) {

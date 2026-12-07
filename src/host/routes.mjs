@@ -23,8 +23,8 @@ export function buildRoutes(host) {
       'POST',
       '/api/providers/share',
       async ({ body }) => {
-        const { ref, shared } = await body();
-        return ok({ localAgents: await host.setAgentShared(String(ref || ''), Boolean(shared)) });
+        const { ref, shared, folder } = await body();
+        return ok({ localAgents: await host.setAgentShared(String(ref || ''), Boolean(shared), folder ? String(folder) : null) });
       },
     ],
     ['POST', '/api/providers/custom', async ({ body }) => ok(await host.saveCustomProvider(await body()))],
@@ -56,11 +56,16 @@ export function buildRoutes(host) {
     [
       'DELETE',
       /^\/api\/conversations\/([^/]+)$/,
-      async ({ params }) => {
-        host.deleteConversation(params[0]);
-        return ok();
-      },
+      async ({ params }) => ok(await host.deleteConversation(params[0])),
     ],
+
+    // ---------- Workspaces & tasks ----------
+    ['POST', '/api/workspace/inspect', async ({ body }) => ok({ folder: await host.inspectWorkspace(String((await body()).path || '')) })],
+    ['POST', '/api/conversations/task', async ({ body }) => ok({ conversation: await host.createTask(await body()) })],
+    ['GET', /^\/api\/conversations\/([^/]+)\/changes$/, async ({ params }) => ok(await host.changes(params[0]))],
+    ['GET', /^\/api\/conversations\/([^/]+)\/diff$/, async ({ params, url }) => ok(await host.diff(params[0], url.searchParams.get('file')))],
+    ['POST', /^\/api\/conversations\/([^/]+)\/commit$/, async ({ params, body }) => ok(await host.commit(params[0], (await body()).message))],
+    ['POST', /^\/api\/conversations\/([^/]+)\/reset-session$/, async ({ params }) => ok({ conversation: host.resetSessions(params[0]) })],
     [
       'GET',
       /^\/api\/conversations\/([^/]+)\/messages$/,

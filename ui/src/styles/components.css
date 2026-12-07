@@ -46,19 +46,19 @@
   border: 1px solid var(--line-strong);
 }
 .btn-ghost:hover:not(:disabled) {
-  background: #fff;
+  background: var(--surface);
   border-color: var(--ink-3);
 }
 .btn-quiet {
   color: var(--ink-2);
 }
 .btn-quiet:hover:not(:disabled) {
-  background: rgb(28 27 24 / 0.05);
+  background: var(--hover);
   color: var(--ink);
 }
 .btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-ink);
@@ -74,10 +74,10 @@
 }
 .btn-ok {
   background: var(--ok);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn-ok:hover:not(:disabled) {
-  background: #256641;
+  background: var(--ok-ink);
 }
 
 .icon-btn {
@@ -91,7 +91,7 @@
   flex: none;
 }
 .icon-btn:hover {
-  background: rgb(28 27 24 / 0.06);
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -120,7 +120,7 @@
   padding: 0 11px;
   border-radius: var(--r-ctl);
   border: 1px solid var(--line-strong);
-  background: #fff;
+  background: var(--surface);
   font-size: 13.5px;
   transition: border-color var(--t-fast), box-shadow var(--t-fast);
 }
@@ -259,7 +259,7 @@ select.input {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgb(250 248 244 / 0.72);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   animation: fade-in var(--t-mid) var(--ease-out);
 }
@@ -336,8 +336,8 @@ select.input {
   height: 18px;
   border-radius: 5px;
   border: 1px solid var(--line-strong);
-  background: #fff;
-  color: #fff;
+  background: var(--surface);
+  color: var(--on-accent);
   transition: background var(--t-fast), border-color var(--t-fast);
   flex: none;
 }
@@ -642,7 +642,7 @@ select.input {
   margin: 0;
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f1ede5;
+  background: var(--code-bg);
   border: 1px solid var(--line);
   overflow-x: auto;
   font-size: 12.5px;
@@ -674,7 +674,7 @@ select.input {
   gap: 8px;
   padding: 8px 8px 8px 16px;
   border-radius: 16px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: 0 6px 20px -14px rgb(28 27 24 / 0.3);
   transition: border-color var(--t-fast), box-shadow var(--t-mid);
@@ -701,7 +701,7 @@ select.input {
   height: 34px;
   border-radius: 10px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   flex: none;
   transition: background var(--t-fast), transform var(--t-fast) var(--ease-out), opacity var(--t-fast);
   animation: morph 220ms var(--ease-out);
@@ -718,9 +718,10 @@ select.input {
 }
 .send-btn.is-stop {
   background: var(--ink);
+  color: var(--paper);
 }
 .send-btn.is-stop:hover {
-  background: #000;
+  background: var(--ink-2);
 }
 @keyframes morph {
   from {
@@ -859,7 +860,7 @@ select.input {
   margin: 0;
   padding: 9px 12px;
   border-radius: var(--r-ctl);
-  background: rgb(255 255 255 / 0.7);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
   font: 12.5px/1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -889,7 +890,7 @@ select.input {
 }
 .redline-actions .input {
   flex: 1;
-  background: rgb(255 255 255 / 0.85);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
   border-color: color-mix(in srgb, var(--redline) 22%, var(--line));
 }
 .redline-verdict {
@@ -907,7 +908,7 @@ select.input {
 .sheet-scrim {
   position: absolute;
   inset: 0;
-  background: rgb(28 27 24 / 0.12);
+  background: var(--scrim-soft);
   animation: fade-in var(--t-mid) var(--ease-out);
 }
 .sheet {

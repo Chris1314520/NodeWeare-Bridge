@@ -72,7 +72,7 @@ export function Composer({ conv }: { conv: Conversation }) {
     }
   };
 
-  const placeholder = conv.kind === 'group' ? t.composerGroup : format(t.composerDm, { name: conv.name });
+  const placeholder = conv.kind === 'group' ? t.composerGroup : conv.kind === 'task' ? t.composerTask : format(t.composerDm, { name: conv.name });
 
   return (
     <div className="composer">

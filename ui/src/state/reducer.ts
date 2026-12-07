@@ -26,6 +26,7 @@ export interface State {
   settling: Record<string, 'approved' | 'rejected'>;
   activeId: string | null;
   toasts: Toast[];
+  recentFolders: string[];
 }
 
 export const initialState: State = {
@@ -43,6 +44,7 @@ export const initialState: State = {
   settling: {},
   activeId: null,
   toasts: [],
+  recentFolders: [],
 };
 
 export type Action =
@@ -121,6 +123,20 @@ function applyEvent(state: State, evt: any): State {
       next[idx] = { ...next[idx], content: next[idx].content + evt.delta, status: 'streaming' };
       return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
     }
+    case 'message.tool': {
+      const list = state.messages[evt.conversationId];
+      if (!list) return state;
+      const idx = list.findIndex((m) => m.id === evt.messageId);
+      if (idx === -1) return state;
+      const msg = list[idx];
+      const tools = [...(msg.meta?.tools || [])];
+      const at = tools.findIndex((tl) => tl.id === evt.tool.id);
+      if (at === -1) tools.push(evt.tool);
+      else tools[at] = { ...tools[at], ...evt.tool };
+      const next = list.slice();
+      next[idx] = { ...msg, meta: { ...(msg.meta || {}), tools } };
+      return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
+    }
     case 'approval.created':
       return { ...state, approvals: [...state.approvals.filter((a) => a.id !== evt.item.id), evt.item] };
     case 'approval.updated': {
@@ -148,6 +164,7 @@ export function reducer(state: State, action: Action): State {
         remotePeers: d.remotePeers || [],
         remoteAgents: d.remoteAgents || [],
         conversations: d.conversations || [],
+        recentFolders: d.recentFolders || [],
         approvals: (d.pendingApprovals || []).slice().reverse(),
         settling: {},
         busy,

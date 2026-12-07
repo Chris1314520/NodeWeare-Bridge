@@ -2,7 +2,7 @@
  * Minimal Electron Desktop Shell for NodeWeare v2.0.
  * Spawns the local NodeWeare Host Server automatically and loads the clean ToDesk-style UI.
  */
-const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session } = require('electron');
 const path = require('node:path');
 const { mkdirSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -78,6 +78,7 @@ async function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
@@ -109,6 +110,13 @@ async function createWindow() {
   });
   mainWindow.webContents.on('will-attach-webview', (event) => {
     event.preventDefault();
+  });
+  // Native folder picker for task workspaces; only answers our own window.
+  ipcMain.removeHandler('nodeweare:pick-folder');
+  ipcMain.handle('nodeweare:pick-folder', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
   });
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('closed', () => { mainWindow = null; });

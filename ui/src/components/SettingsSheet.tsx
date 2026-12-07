@@ -1,11 +1,48 @@
 /** Right-edge sheet holding everything that is configuration rather than conversation. */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { LogOut, RefreshCw, Trash2, X, Zap } from 'lucide-react';
-import { useStore } from '../state/store';
+import { FolderOpen, LogOut, RefreshCw, Trash2, X, Zap } from 'lucide-react';
+import { nativeFolderPicker, useStore, type Appearance } from '../state/store';
+import type { Lang } from '../lib/i18n';
 import type { AgentInfo } from '../types';
 import { AgentMark, Button, Field, IconButton, Switch } from './primitives';
 import { PairingCode } from './Home';
+
+function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label} style={{ '--idx': options.findIndex(([k]) => k === value), '--n': options.length } as React.CSSProperties}>
+      <span className="segmented-thumb" aria-hidden />
+      {options.map(([k, text]) => (
+        <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Appearance and language — mirrors the iOS app's 白天 / 黑夜 / 跟随系统 and 中文 / English / 日本語. */
+function AppearanceSettings() {
+  const { t, lang, appearance, actions } = useStore();
+  return (
+    <div className="sheet-group">
+      <h3>{t.appearanceAndLanguage}</h3>
+      <div className="setting-row compact">
+        <div className="setting-title">{t.appearance}</div>
+        <Choice<Appearance>
+          label={t.appearance}
+          value={appearance}
+          onChange={actions.setAppearance}
+          options={[['system', t.themeSystem], ['light', t.themeLight], ['dark', t.themeDark]]}
+        />
+      </div>
+      <div className="setting-row compact">
+        <div className="setting-title">{t.languageLabel}</div>
+        <Choice<Lang> label={t.languageLabel} value={lang} onChange={actions.setLang} options={[['zh', '中文'], ['en', 'English'], ['ja', '日本語']]} />
+      </div>
+    </div>
+  );
+}
 
 export type SettingsTab = 'pairing' | 'agents' | 'remote' | 'account';
 
@@ -65,8 +102,41 @@ function PairingTab() {
   );
 }
 
+const SESSION_PROVIDERS = new Set(['claude', 'codex']);
+
+/** Coding agents are shared read-only and confined to one folder the owner picks. */
+function ShareFolderForm({ agent, onDone }: { agent: AgentInfo; onDone: () => void }) {
+  const { state, t, actions } = useStore();
+  const [folder, setFolder] = useState(agent.sharedFolder || state.recentFolders[0] || '');
+  const [busy, setBusy] = useState(false);
+  const picker = nativeFolderPicker();
+  const save = async () => {
+    setBusy(true);
+    const ok = await actions.shareAgent(agent.ref, true, folder.trim());
+    setBusy(false);
+    if (ok) onDone();
+  };
+  return (
+    <div className="share-folder">
+      <p className="hint">{t.shareFolderHint}</p>
+      <div className="inline-form">
+        <input className="input mono input-sm" value={folder} placeholder={t.taskFolderPh} onChange={(e) => setFolder(e.target.value)} />
+        {picker && (
+          <IconButton label={t.browse} onClick={async () => { const p = await picker(); if (p) setFolder(p); }}>
+            <FolderOpen size={14} strokeWidth={1.75} />
+          </IconButton>
+        )}
+        <Button size="sm" variant="primary" busy={busy} disabled={!folder.trim()} onClick={save}>{t.shareReadOnly}</Button>
+        <Button size="sm" variant="quiet" onClick={onDone}>{t.cancel}</Button>
+      </div>
+    </div>
+  );
+}
+
 function AgentCard({ agent }: { agent: AgentInfo }) {
   const { t, actions } = useStore();
+  const [askFolder, setAskFolder] = useState(false);
+  const readOnlyShare = SESSION_PROVIDERS.has(agent.provider);
   const status = { ready: t.ready, needs_login: t.needsLogin, not_installed: t.notInstalled, unsupported: t.unsupported }[agent.authStatus];
   const isCustom = agent.provider === 'openai-compat';
   const remoteAllowed = agent.remoteShareAllowed ?? ['simulator', 'openai-compat', 'ollama'].includes(agent.provider);
@@ -79,10 +149,17 @@ function AgentCard({ agent }: { agent: AgentInfo }) {
           <span className={`tag ${agent.authStatus === 'ready' ? 'tag-ok' : agent.authStatus === 'needs_login' ? 'tag-warn' : 'tag-muted'}`}>{status}</span>
         </div>
         {agent.authSource && <div className="row-sub">{agent.authSource}</div>}
+        {readOnlyShare && agent.sharedToRemote && agent.sharedFolder && (
+          <div className="row-sub share-note">{t.sharedReadOnlyAt.replace('{folder}', agent.sharedFolder)}</div>
+        )}
       </div>
       <div className="agent-card-tools">
         {agent.authStatus === 'ready' && remoteAllowed && (
-          <Switch label={t.shareToRemote} checked={Boolean(agent.sharedToRemote)} onChange={(v) => actions.shareAgent(agent.ref, v)} />
+          <Switch
+            label={t.shareToRemote}
+            checked={Boolean(agent.sharedToRemote) || askFolder}
+            onChange={(v) => (v && readOnlyShare ? setAskFolder(true) : (setAskFolder(false), actions.shareAgent(agent.ref, v)))}
+          />
         )}
         {agent.authStatus === 'ready' && !remoteAllowed && <span className="tag tag-muted">{t.localOnly}</span>}
         {agent.authStatus === 'needs_login' && agent.loginCommand && (
@@ -96,6 +173,7 @@ function AgentCard({ agent }: { agent: AgentInfo }) {
           </IconButton>
         )}
       </div>
+      {askFolder && <ShareFolderForm agent={agent} onDone={() => setAskFolder(false)} />}
     </div>
   );
 }
@@ -252,12 +330,7 @@ function AccountTab() {
           </Button>
         </div>
       </Field>
-      <div className="setting-row">
-        <div className="setting-title">Language</div>
-        <Button size="sm" onClick={() => actions.setLang(lang === 'zh' ? 'en' : 'zh')}>
-          {t.language}
-        </Button>
-      </div>
+      <AppearanceSettings />
     </div>
   );
 }

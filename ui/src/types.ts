@@ -38,6 +38,11 @@ export interface AgentInfo {
   capabilities: string[];
   sharedToRemote?: boolean;
   remoteShareAllowed?: boolean;
+  /** 'chat' = text-only agent; 'read-only' = coding agent confined to its shared folder */
+  remoteAccess?: 'chat' | 'read-only' | null;
+  sharedFolder?: string | null;
+  /** Set on agents pulled from another computer */
+  access?: 'read-only';
 }
 
 export interface RemotePeerInfo {
@@ -60,16 +65,58 @@ export interface ConversationMember {
 
 export type GroupMode = 'directed' | 'coordinator' | 'handoff';
 
+export type PermissionMode = 'supervised' | 'edits' | 'full';
+
+export interface Workspace {
+  cwd: string;
+  root: string;
+  isGit: boolean;
+  branch: string | null;
+  baseBranch?: string | null;
+  isolated: boolean;
+}
+
 export interface Conversation {
   id: string;
-  kind: 'dm' | 'group';
+  kind: 'dm' | 'group' | 'task';
   name: string;
   mode: GroupMode;
   leadRef: string | null;
   maxAutoHops: number;
   members: ConversationMember[];
   unread: boolean;
+  workspace?: Workspace | null;
+  permissionMode?: PermissionMode;
+  sessions?: Record<string, string>;
   updatedAt: number;
+}
+
+export type ToolStatus = 'running' | 'approval' | 'blocked' | 'done' | 'error';
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  summary: string;
+  kind?: 'read' | 'edit' | 'exec' | 'network';
+  status: ToolStatus;
+  output?: string;
+  at?: number;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  added: number;
+  removed: number;
+}
+
+export interface FolderInfo {
+  path: string;
+  exists: boolean;
+  isGit: boolean;
+  repoRoot?: string;
+  branch?: string;
+  hasCommits?: boolean;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'awaiting_approval' | 'blocked' | 'stopped';
@@ -85,6 +132,7 @@ export interface ChatMessage {
   status: MessageStatus;
   hopCount: number;
   approvalId: string | null;
+  meta?: { tools?: ToolCall[]; usage?: { costUsd?: number | null; turns?: number | null; durationMs?: number | null } } | null;
   createdAt: number;
 }
 
@@ -116,4 +164,6 @@ export interface Bootstrap {
   conversations: Conversation[];
   busyConversations: string[];
   pendingApprovals: ApprovalItem[];
+  recentFolders?: string[];
+  permissionModes?: PermissionMode[];
 }

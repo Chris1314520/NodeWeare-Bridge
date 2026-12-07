@@ -4,6 +4,8 @@ import SwiftUI
 struct SharedAgent: Codable, Identifiable, Equatable, Hashable {
     let id, handle, name, provider: String
     let model: String?
+    /// "read-only" for coding agents shared inside one folder; nil for chat-only agents.
+    let access: String?
 }
 
 struct ActivityItem: Codable, Identifiable {
@@ -330,7 +332,8 @@ final class Workspace: ObservableObject {
         switch kind {
         case "agent.catalog":
             if let list = decode(payload["agents"], as: [SharedAgent].self) {
-                agents = Array(list.filter { ["simulator", "ollama", "openai-compat"].contains($0.provider) }.prefix(64))
+                // Chat agents, plus coding agents the desktop shares read-only inside one folder (v2.3).
+                agents = Array(list.filter { ["simulator", "ollama", "openai-compat", "claude", "codex"].contains($0.provider) }.prefix(64))
                 hostName = payload["hostName"] as? String ?? selected?.label ?? ""
                 let truncatedLabel = String(hostName.prefix(128))
                 if var pair = selected, pair.label != truncatedLabel, !truncatedLabel.isEmpty {
