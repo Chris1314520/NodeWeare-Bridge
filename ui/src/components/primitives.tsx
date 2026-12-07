@@ -2,7 +2,8 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import type { AgentInfo, ConversationMember } from '../types';
+import type { AgentInfo, Avatar, ConversationMember } from '../types';
+import { PERSONA_GRADIENT, useAvatars } from '../state/avatars';
 
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'ghost' | 'quiet' | 'danger' | 'ok';
@@ -48,25 +49,49 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
   );
 }
 
-const PROVIDER_TINT: Record<string, string> = {
-  claude: '#B8643F',
-  codex: '#7A7A85', // neutral: readable on both light and dark canvases
-  gemini: '#2B4FD8',
-  cursor: '#8A8A94',
-  pi: '#6A4FB3',
-  opencode: '#2E6F6A',
-  ollama: '#8A857B',
-  'openai-compat': '#2E7A4E',
-  simulator: '#8A857B',
+/** Provider gradients, following the iOS AgentAvatarView (top-left -> bottom-right). */
+const PROVIDER_GRADIENT: Record<string, [string, string]> = {
+  claude: ['#de8a68', '#b8643f'],
+  codex: ['#55555f', '#2a2a30'],
+  gemini: ['#4f7df5', '#2b4fd8'],
+  cursor: ['#6b6b75', '#3d3d44'],
+  pi: ['#8b6fd6', '#6a4fb3'],
+  opencode: ['#3a8f88', '#2e6f6a'],
+  ollama: ['#249e8c', '#147078'],
+  'openai-compat': ['#2e5ceb', '#5c40e0'],
+  simulator: ['#8a857b', '#625e56'],
 };
+const DEFAULT_GRADIENT: [string, string] = ['#2963eb', '#1a42c7'];
 
-/** Monogram tile for an agent; remote agents get a small corner notch. */
-export function AgentMark({ agent, size = 28 }: { agent: Pick<AgentInfo | ConversationMember, 'provider' | 'name' | 'origin'>; size?: number }) {
-  const tint = PROVIDER_TINT[agent.provider] || '#5F5B53';
+/**
+ * Agent avatar: rounded gradient tile with the agent's initial, like the iOS app.
+ * Roles use their own colour and emoji (looked up by ref, so every chat follows edits).
+ * `status` adds the corner dot (green online, orange working); remote agents get a notch.
+ * `optional` avatars hide when Settings -> Appearance -> "Show agent icons" is off.
+ */
+export function AgentMark({
+  agent,
+  size = 28,
+  status = null,
+  optional = false,
+}: {
+  agent: Pick<AgentInfo | ConversationMember, 'provider' | 'name' | 'origin'> & { ref?: string; persona?: { avatar: Avatar } };
+  size?: number;
+  status?: 'online' | 'busy' | null;
+  optional?: boolean;
+}) {
+  const avatars = useAvatars();
+  const avatar = agent.persona?.avatar || (agent.ref ? avatars[agent.ref] : undefined);
+  const [from, to] = avatar ? PERSONA_GRADIENT[avatar.color] || DEFAULT_GRADIENT : PROVIDER_GRADIENT[agent.provider] || DEFAULT_GRADIENT;
   const letter = (agent.name || '?').replace(/[^A-Za-z0-9一-龥]/g, '').slice(0, 1).toUpperCase() || '?';
   return (
-    <span className={`agent-mark ${agent.origin === 'remote' ? 'is-remote' : ''}`} style={{ '--tint': tint, '--size': `${size}px` } as React.CSSProperties} aria-hidden>
-      {letter}
+    <span
+      className={`agent-mark ${agent.origin === 'remote' ? 'is-remote' : ''} ${optional ? 'is-optional' : ''} ${avatar?.emoji ? 'has-emoji' : ''}`}
+      style={{ '--from': from, '--to': to, '--size': `${size}px` } as React.CSSProperties}
+      aria-hidden
+    >
+      {avatar?.emoji || letter}
+      {status ? <span className={`agent-dot is-${status}`} /> : null}
     </span>
   );
 }

@@ -191,9 +191,9 @@ const zh = {
   languageLabel: '语言',
 };
 
-export type Dict = typeof zh;
+export type BaseDict = typeof zh;
 
-const en: Dict = {
+const en: BaseDict = {
   conversations: 'Conversations',
   agents: 'Agents',
   newGroup: 'New group',
@@ -385,8 +385,16 @@ const en: Dict = {
 };
 
 import { ja } from './i18n-ja';
+import { v3Strings, type V3Key } from './i18n-v3';
+import { v31Strings, type V31Key } from './i18n-v31';
 
-export const dictionaries: Record<'zh' | 'en' | 'ja', Dict> = { zh, en, ja };
+export type Dict = BaseDict & Record<V3Key, string> & Record<V31Key, string>;
+
+export const dictionaries: Record<'zh' | 'en' | 'ja', Dict> = {
+  zh: { ...zh, ...v3Strings(0), ...v31Strings(0) },
+  en: { ...en, ...v3Strings(1), ...v31Strings(1) },
+  ja: { ...ja, ...v3Strings(2), ...v31Strings(2) },
+};
 export type Lang = 'zh' | 'en' | 'ja';
 
 export function format(template: string, vars: Record<string, string | number> = {}) {

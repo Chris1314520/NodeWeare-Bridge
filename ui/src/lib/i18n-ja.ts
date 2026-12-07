@@ -1,7 +1,7 @@
 /** 日本語 UI copy (mirrors the iOS app's CN / JP / EN switcher). Keys must match the Chinese source. */
-import type { Dict } from './i18n';
+import type { BaseDict } from './i18n';
 
-export const ja: Dict = {
+export const ja: BaseDict = {
   conversations: '会話',
   agents: 'Agent',
   newGroup: 'グループを作成',

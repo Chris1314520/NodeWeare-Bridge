@@ -13,6 +13,13 @@ export function buildRoutes(host) {
     // ---------- Snapshot ----------
     ['GET', '/api/bootstrap', async () => ok(await host.snapshot())],
 
+    // ---------- Settings, activity, scheduling ----------
+    ['GET', '/api/settings', async () => ok({ settings: host.getSettings() })],
+    ['PATCH', '/api/settings', async ({ body }) => ok({ settings: host.patchSettings(await body()) })],
+    ['POST', '/api/settings/reset', async ({ body }) => ok({ settings: host.resetSettings((await body()).scope || null) })],
+    ['GET', '/api/activity', async ({ url }) => ok({ items: host.activity(url.searchParams.get('limit')) })],
+    ['GET', '/api/turns', async () => ok({ turns: host.turns() })],
+
     // ---------- Device & security ----------
     ['POST', '/api/away', async ({ body }) => ok({ awayMode: host.setAwayMode(Boolean((await body()).enabled)) })],
     ['POST', '/api/pairing/reset', async () => ok({ device: await host.resetPairing() })],
@@ -30,6 +37,10 @@ export function buildRoutes(host) {
     ['POST', '/api/providers/custom', async ({ body }) => ok(await host.saveCustomProvider(await body()))],
     ['DELETE', /^\/api\/providers\/custom\/([^/]+)$/, async ({ params }) => ok({ localAgents: await host.deleteCustomProvider(params[0]) })],
     ['POST', '/api/providers/login', async ({ body }) => ok(host.launchLogin(String((await body()).ref || '')))],
+
+    // ---------- Agent profiles (roles built on an installed agent) ----------
+    ['POST', '/api/personas', async ({ body }) => ok(await host.savePersona(await body()))],
+    ['DELETE', /^\/api\/personas\/([^/]+)$/, async ({ params }) => ok({ localAgents: await host.deletePersona(params[0]) })],
 
     // ---------- Account ----------
     ['POST', '/api/auth/login-gh', async () => ok({ account: await host.signInGh() })],

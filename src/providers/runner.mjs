@@ -302,9 +302,22 @@ async function runOllamaTurn({ model, messages, systemPrompt, onDelta, signal })
 async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal }) {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const isCoordinator = systemPrompt?.includes('TEAM COORDINATOR');
+  const roundtable = systemPrompt?.match(/ROUNDTABLE discussion, round (\d) of (\d)/);
   let reply;
 
-  if (isCoordinator && systemPrompt.includes('Available teammates:')) {
+  if (systemPrompt?.includes('NODEWEARE DISPATCHER')) {
+    // Demo dispatcher: whoever the message names, otherwise the first member that isn't the dispatcher.
+    const self = systemPrompt.match(/you are @([^\s,]+)/)?.[1] || '';
+    const roster = [...systemPrompt.matchAll(/^- @([^\s]+) — (.*)$/gm)].map((m) => ({ handle: m[1], about: m[2].toLowerCase() }));
+    const text = lastUser.toLowerCase();
+    const named = roster.find((r) => text.includes(r.handle.toLowerCase()) || text.includes(r.about.split(';')[0]));
+    const pick = named || roster.find((r) => r.handle !== self) || roster[0];
+    reply = pick ? `@${pick.handle} - 模拟判断：这个问题交给它` : '';
+  } else if (roundtable && Number(roundtable[1]) >= 3) {
+    reply = 'PASS';
+  } else if (roundtable && Number(roundtable[1]) === 2) {
+    reply = `[Simulated · ${agent.name}] 第 2 轮：同意前面的看法，补充一点——先做最小可用版本再迭代。`;
+  } else if (isCoordinator && systemPrompt.includes('Available teammates:')) {
     const afterRoster = systemPrompt.split('Available teammates:')[1] || '';
     const match = afterRoster.match(/@([a-zA-Z0-9\u4e00-\u9fa5_-]+)/);
     const peerMention = match ? `@${match[1]}` : '';

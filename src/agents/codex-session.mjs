@@ -17,7 +17,11 @@ export function codexSandbox(mode, readOnly) {
   return normalizeMode(mode) === 'supervised' ? 'read-only' : 'workspace-write';
 }
 
-export function codexArgs({ cwd, sandbox, resumeId }) {
+/** Codex has no "max"; its top reasoning level is xhigh. */
+const CODEX_EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
+
+export function codexArgs({ cwd, sandbox, resumeId, model = '', effort = '' }) {
+  const safeModel = String(model || '').replace(/[^A-Za-z0-9._:\-[\]/]/g, '').replace(/^-+/, '');
   return [
     'exec',
     '--json',
@@ -26,6 +30,8 @@ export function codexArgs({ cwd, sandbox, resumeId }) {
     sandbox,
     '-C',
     cwd,
+    ...(safeModel ? ['-m', safeModel] : []),
+    ...(CODEX_EFFORT[effort] ? ['-c', `model_reasoning_effort="${CODEX_EFFORT[effort]}"`] : []),
     ...(resumeId ? ['resume', resumeId] : []),
     '-',
   ];
@@ -98,6 +104,8 @@ export function runCodexSession({
   resumeId = null,
   mode,
   readOnly = false,
+  model = '',
+  effort = '',
   signal,
   timeoutMs = 15 * 60_000,
   onDelta = () => {},
@@ -112,7 +120,7 @@ export function runCodexSession({
     } catch (err) {
       return rejectRun(err);
     }
-    const child = spawn(target.command, [...target.prefixArgs, ...codexArgs({ cwd, sandbox: codexSandbox(mode, readOnly), resumeId })], {
+    const child = spawn(target.command, [...target.prefixArgs, ...codexArgs({ cwd, sandbox: codexSandbox(mode, readOnly), resumeId, model, effort })], {
       cwd,
       env: target.envPatch ? { ...process.env, ...target.envPatch } : process.env,
       shell: false,

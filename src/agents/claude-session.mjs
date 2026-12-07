@@ -40,6 +40,17 @@ function executableOptions(binaryPath) {
 }
 
 const MAX_TOOL_OUTPUT = 1200;
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+
+/** Per-task model choices (empty = whatever the user's Claude Code defaults to). */
+export function modelOptions({ model = '', effort = '', fallbackModel = '' } = {}) {
+  const opts = {};
+  if (model) opts.model = model;
+  if (EFFORTS.has(effort)) opts.effort = effort;
+  // The SDK rejects a fallback equal to the main model.
+  if (fallbackModel && fallbackModel !== model) opts.fallbackModel = fallbackModel;
+  return opts;
+}
 
 function toolResultText(content) {
   if (typeof content === 'string') return content;
@@ -51,6 +62,7 @@ function toolResultText(content) {
  * @param {{
  *   agent: object, prompt: string, cwd: string, resumeId?: string|null, mode?: string,
  *   readOnly?: boolean, systemPrompt?: string, signal?: AbortSignal,
+ *   model?: string, effort?: string, fallbackModel?: string,
  *   onDelta?: (text: string) => void,
  *   onTool?: (tool: { id: string, name: string, summary: string, kind?: string, status: string, output?: string }) => void,
  *   onSession?: (sessionId: string) => void,
@@ -66,6 +78,9 @@ export async function runClaudeSession({
   mode,
   readOnly = false,
   systemPrompt = '',
+  model = '',
+  effort = '',
+  fallbackModel = '',
   signal,
   onDelta = () => {},
   onTool = () => {},
@@ -138,6 +153,7 @@ export async function runClaudeSession({
         : { behavior: 'allow', updatedInput: input };
     },
     ...(resumeId ? { resume: resumeId } : {}),
+    ...modelOptions({ model, effort, fallbackModel }),
     ...(systemPrompt ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt } } : {}),
     ...executableOptions(agent?.binaryPath),
   };

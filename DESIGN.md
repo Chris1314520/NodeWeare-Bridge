@@ -41,7 +41,15 @@ Everything else is feedback, 120–260 ms, exponential ease-out, exits faster th
 - streaming text shows an ink caret; the send button morphs into Stop while agents work;
 - panels slide from their edge; dialogs rise 6px from 98% scale over a fading paper scrim.
 
-`prefers-reduced-motion`: no spatial movement; keep opacity/color state changes.
+Ported from iOS (`ui/src/styles/motion.css`, `Logo.tsx`, `Splash.tsx`; same curves as `AppMetrics` / `SplashOverlayView`):
+- **Launch splash** — the triangle mark turns one edge (120°, `cubic-bezier(.78,0,.14,1)`, 1060 ms) with faint motion-blur ghosts, then a rack-focus handoff (660 ms): the mark blurs out and grows while the app sharpens from 28 px blur and 96% scale. Once per window session; click skips.
+- **Brand mark** — clicking it replays the one-edge spin.
+- **Page switch** — home ↔ conversation pages focus in from a 14 px blur with a small slide in the direction of travel (page spring, response .36 / damping .86).
+- **Spring press** — controls dip to 95% (icon buttons 88%) in 90 ms and spring back with the iOS bounce spring (response .26 / damping .62) as a CSS `linear()` curve.
+
+The iOS Liquid Glass tab bar is phone-only and not ported.
+
+`prefers-reduced-motion`: no spatial movement, no splash, no blur; keep opacity/color state changes.
 
 ## Components
 

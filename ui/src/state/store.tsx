@@ -1,23 +1,29 @@
 /**
  * Workspace store: reducer + live SSE subscription + intent-named actions.
  * Components call `actions.*`; they never touch fetch or EventSource themselves.
+ *
+ * Also owns the window-level behaviour that settings drive: theme / text size / motion on <html>,
+ * desktop notifications, and follow-up messages sent while an agent is busy (queue or steer).
  */
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { dictionaries, format, type Dict, type Lang } from '../lib/i18n';
-import type { AgentInfo, GroupMode, PermissionMode } from '../types';
+import type { AgentInfo, Conversation, Effort, GroupMode, GroupPatch, PermissionMode, PersonaInput, Settings } from '../types';
 import { initialState, reducer, type State } from './reducer';
+import { applyDocumentSettings, cacheSettings, resolveLang } from './settings';
+import { notify, windowIsBackground } from './notify';
+import { AvatarContext, avatarMap } from './avatars';
 
 const SETTLE_MS = 620; // matches the redline fold-away animation
 
-export type Appearance = 'system' | 'light' | 'dark';
-
-function initialLang(): Lang {
-  const saved = localStorage.getItem('nwb_lang');
-  if (saved === 'zh' || saved === 'en' || saved === 'ja') return saved;
-  const nav = (navigator.language || '').toLowerCase();
-  return nav.startsWith('ja') ? 'ja' : nav.startsWith('en') ? 'en' : 'zh';
+/** A follow-up typed while the agent was busy (keeps the quote it was written against). */
+export interface QueuedMessage {
+  content: string;
+  replyToId: string | null;
 }
+
+export type NavPage = 'devices' | 'agents' | 'tasks' | 'activity' | 'me' | 'settings';
+export const NAV_PAGES: NavPage[] = ['devices', 'agents', 'tasks', 'activity', 'me', 'settings'];
 
 /** Electron exposes a native folder picker through the preload bridge; the browser build falls back to typing. */
 export function nativeFolderPicker(): (() => Promise<string | null>) | null {
@@ -25,24 +31,47 @@ export function nativeFolderPicker(): (() => Promise<string | null>) | null {
   return typeof bridge?.pickFolder === 'function' ? bridge.pickFolder : null;
 }
 
+/** Opens the data folder in Explorer (desktop only). */
+export function nativeOpenDataDir(): (() => Promise<boolean>) | null {
+  const bridge = (window as any).nodeweare;
+  return typeof bridge?.openDataDir === 'function' ? bridge.openDataDir : null;
+}
+
+/** Which page a conversation lives on: coding tasks under Tasks, chats under Agents. */
+export const pageOf = (conv: Pick<Conversation, 'kind'>): NavPage => (conv.kind === 'task' ? 'tasks' : 'agents');
+
+function initialNav(): NavPage {
+  const saved = localStorage.getItem('nwb_nav') as NavPage | null;
+  return saved && NAV_PAGES.includes(saved) ? saved : 'agents';
+}
+
 function useWorkspace() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [lang, setLangState] = useState<Lang>(initialLang);
-  const [appearance, setAppearanceState] = useState<Appearance>(() => {
-    const saved = localStorage.getItem('nwb_theme');
-    return saved === 'light' || saved === 'dark' ? saved : 'system';
-  });
+  const [nav, setNavState] = useState<NavPage>(initialNav);
   const [pins, setPins] = useState<string[]>(() => {
-    try { const value = JSON.parse(localStorage.getItem('nwb_pins') || '[]'); return Array.isArray(value) ? value.filter((id) => typeof id === 'string').slice(0, 100) : []; }
-    catch { return []; }
+    try {
+      const value = JSON.parse(localStorage.getItem('nwb_pins') || '[]');
+      return Array.isArray(value) ? value.filter((id) => typeof id === 'string').slice(0, 100) : [];
+    } catch {
+      return [];
+    }
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Follow-ups typed while the agent was busy, sent in order once it is idle. */
+  const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
+  /** Message each conversation's composer is quoting (reply-to), if any. */
+  const [quotes, setQuotes] = useState<Record<string, string | null>>({});
+  const settings = state.settings;
+  const lang: Lang = resolveLang(settings['appearance.language']);
   const t = dictionaries[lang];
   const stateRef = useRef(state);
   stateRef.current = state;
+  const tRef = useRef(t);
+  tRef.current = t;
   const toastSeq = useRef(0);
 
   const toast = (text: string, tone: 'info' | 'error' = 'info') => {
+    if (tone === 'info' && !stateRef.current.settings['notifications.toasts']) return;
     const id = ++toastSeq.current;
     dispatch({ type: 'toast', toast: { id, text, tone } });
     setTimeout(() => dispatch({ type: 'toast.dismiss', id }), tone === 'error' ? 5200 : 2800);
@@ -64,6 +93,37 @@ function useWorkspace() {
     const res = await api.messages(id).catch(() => null);
     if (res) dispatch({ type: 'messages', id, messages: res.messages });
   }
+
+  const select = async (id: string | null) => {
+    dispatch({ type: 'select', id });
+    if (id) await loadMessages(id);
+  };
+
+  /** Desktop notifications for finished turns and new approvals (only when the window is in the background). */
+  const announce = (evt: any) => {
+    const s = stateRef.current.settings;
+    const tt = tRef.current;
+    if (evt.type === 'conversation.busy' && !evt.busy && s['notifications.onDone']) {
+      const conv = stateRef.current.conversations.find((c) => c.id === evt.conversationId);
+      if (conv && windowIsBackground()) {
+        notify(format(tt.notifyDoneTitle, { name: conv.members[0]?.name || conv.name }), conv.name, {
+          sound: s['notifications.sound'],
+          onClick: () => openConversationRef.current(conv.id),
+        });
+      }
+      window.dispatchEvent(new CustomEvent('nw:turn-finished', { detail: { id: evt.conversationId } }));
+    }
+    if (evt.type === 'approval.created' && s['notifications.onApproval'] && windowIsBackground()) {
+      notify(tt.notifyApprovalTitle, evt.item?.title || '', {
+        sound: s['notifications.sound'],
+        onClick: () => {
+          const id = evt.item?.payload?.conversationId;
+          if (id) openConversationRef.current(id);
+        },
+      });
+    }
+  };
+  const openConversationRef = useRef<(id: string) => void>(() => {});
 
   // Live stream. After any reconnect we re-sync the snapshot so missed events can't leave stale UI.
   useEffect(() => {
@@ -95,6 +155,7 @@ function useWorkspace() {
           const evt = JSON.parse(ev.data);
           if (evt.type === 'error' && evt.error) toast(evt.error, 'error');
           dispatch({ type: 'event', evt });
+          announce(evt);
           if (evt.type === 'approval.updated') {
             setTimeout(() => dispatch({ type: 'approval.settled', id: evt.item.id }), SETTLE_MS);
           }
@@ -110,28 +171,76 @@ function useWorkspace() {
       disposed = true;
       es?.close();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Send queued follow-ups as soon as their conversation goes idle. A just-sent message is "in flight"
+  // until the host reports the conversation busy (or 2 s pass), so two queued items never race.
+  const inflight = useRef(new Set<string>());
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    for (const id of [...inflight.current]) if (state.busy[id]) inflight.current.delete(id);
+    for (const [id, list] of Object.entries(queues)) {
+      if (!list.length || state.busy[id] || !state.online || inflight.current.has(id)) continue;
+      const [next, ...rest] = list;
+      inflight.current.add(id);
+      setQueues((q) => ({ ...q, [id]: rest }));
+      api.send(id, next.content, next.replyToId).catch((err) => toast(err?.message || String(err), 'error'));
+      setTimeout(() => {
+        inflight.current.delete(id);
+        bump();
+      }, 2000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queues, state.busy, state.online]);
+
   const actions = useMemo(() => {
-    const select = async (id: string | null) => {
-      dispatch({ type: 'select', id });
-      if (id) await loadMessages(id);
-    };
-    const showConversation = async (conversation: any) => {
+    const showConversation = async (conversation: Conversation) => {
       dispatch({ type: 'event', evt: { type: 'conversation.updated', conversation } });
+      setNav(pageOf(conversation));
       await select(conversation.id);
     };
+    const setNav = (page: NavPage) => {
+      localStorage.setItem('nwb_nav', page);
+      setNavState(page);
+    };
+    const openConversation = (id: string) => {
+      const conv = stateRef.current.conversations.find((c) => c.id === id);
+      if (!conv) return;
+      setNav(pageOf(conv));
+      select(id);
+    };
+    openConversationRef.current = openConversation;
+
+    const patchSettings = async (patch: Partial<Settings>) => {
+      const before = stateRef.current.settings;
+      const next = { ...before, ...patch } as Settings;
+      dispatch({ type: 'settings', settings: next });
+      try {
+        const res = await api.patchSettings(patch);
+        dispatch({ type: 'settings', settings: res.settings });
+        return true;
+      } catch (err: any) {
+        dispatch({ type: 'settings', settings: before });
+        toast(err?.message || String(err), 'error');
+        return false;
+      }
+    };
+
     return {
-      setLang(next: Lang) {
-        localStorage.setItem('nwb_lang', next);
-        setLangState(next);
+      setNav,
+      select,
+      openConversation,
+      patchSettings,
+      async resetSettings(scope: string | null = null) {
+        const res = await attempt(() => api.resetSettings(scope));
+        if (res) dispatch({ type: 'settings', settings: res.settings });
+        return Boolean(res);
       },
-      setAppearance(next: Appearance) {
-        localStorage.setItem('nwb_theme', next);
-        setAppearanceState(next);
-      },
+      replaySplash: () => window.dispatchEvent(new Event('nw:splash')),
+
       /** Creates a coding task in a folder (optionally an isolated worktree) and sends the first instruction. */
-      async createTask(input: { name: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode; prompt?: string }) {
+      async createTask(input: { name?: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode; model?: string; effort?: Effort | ''; prompt?: string }) {
         const { prompt, ...task } = input;
         const res = await attempt(() => api.createTask(task));
         if (!res) return false;
@@ -140,46 +249,83 @@ function useWorkspace() {
         return true;
       },
       setPermissionMode: (id: string, mode: PermissionMode) => attempt(() => api.setPermissionMode(id, mode)),
-      resetSession: (id: string) => attempt(() => api.resetSession(id), t.sessionReset),
+      setModel: (id: string, patch: { model?: string; effort?: Effort | '' }) => attempt(() => api.setModel(id, patch), tRef.current.applyNextTurn),
+      resetSession: (id: string) => attempt(() => api.resetSession(id), tRef.current.sessionReset),
       commit: (id: string, message: string) => attempt(() => api.commit(id, message)),
-      select,
       async openAgent(agent: AgentInfo) {
         if (agent.origin === 'local' && agent.authStatus !== 'ready') {
-          toast(format(t.needsLoginToast, { name: agent.name }), 'error');
+          toast(format(tRef.current.needsLoginToast, { name: agent.name }), 'error');
           return false;
         }
         const res = await attempt(() => api.openDm(agent.ref));
         if (res) await showConversation(res.conversation);
         return Boolean(res);
       },
-      async createGroup(input: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string }) {
+      async createGroup(input: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string; rounds?: number }) {
         const res = await attempt(() => api.createGroup(input));
         if (res) await showConversation(res.conversation);
         return Boolean(res);
       },
       setMode: (id: string, mode: GroupMode) => attempt(() => api.updateConversation(id, { mode })),
+      /** Lead, rounds, handoff cap or members of a group. */
+      updateGroup: (id: string, patch: GroupPatch) => attempt(() => api.updateConversation(id, patch)),
+
+      /** Creates or updates a role; resolves to the saved role (or undefined on a validation error). */
+      async savePersona(input: PersonaInput & { id?: string }) {
+        const res = await attempt(() => api.savePersona(input), tRef.current.roleSaved);
+        if (!res) return undefined;
+        dispatch({ type: 'event', evt: { type: 'providers.updated', localAgents: res.localAgents } });
+        return res.persona;
+      },
+      async deletePersona(id: string) {
+        const res = await attempt(() => api.deletePersona(id), tRef.current.roleDeleted);
+        if (res) dispatch({ type: 'event', evt: { type: 'providers.updated', localAgents: res.localAgents } });
+        return Boolean(res);
+      },
+      setQuote(id: string, messageId: string | null) {
+        setQuotes((q) => ({ ...q, [id]: messageId }));
+      },
       renameConversation: (id: string, name: string) => attempt(() => api.updateConversation(id, { name })),
       togglePin(id: string) {
-        setPins((previous) => previous.includes(id) ? previous.filter((p) => p !== id) : [id, ...previous].slice(0, 100));
+        setPins((previous) => (previous.includes(id) ? previous.filter((p) => p !== id) : [id, ...previous].slice(0, 100)));
       },
       setDraft(id: string, content: string) {
         setDrafts((previous) => ({ ...previous, [id]: content }));
       },
       deleteConversation: (id: string) => attempt(() => api.deleteConversation(id)),
-      send: (id: string, content: string) => attempt(() => api.send(id, content)),
+
+      /**
+       * Sends a message. While the agent is busy, Settings → Chat → follow-up decides:
+       * queue (send after this turn) or steer (stop the current step, then send right away).
+       */
+      async send(id: string, content: string, replyToId: string | null = null) {
+        const busy = Boolean(stateRef.current.busy[id]);
+        if (!busy) return attempt(() => api.send(id, content, replyToId));
+        const item: QueuedMessage = { content, replyToId };
+        if (stateRef.current.settings['chat.followUp'] === 'steer') {
+          setQueues((q) => ({ ...q, [id]: [item, ...(q[id] || [])] }));
+          await attempt(() => api.stop(id));
+        } else {
+          setQueues((q) => ({ ...q, [id]: [...(q[id] || []), item] }));
+        }
+        return true;
+      },
+      removeQueued(id: string, index: number) {
+        setQueues((q) => ({ ...q, [id]: (q[id] || []).filter((_, i) => i !== index) }));
+      },
       stop: (id: string) => attempt(() => api.stop(id)),
       decide: (id: string, approved: boolean, note = '') => attempt(() => api.decide(id, approved, note)),
 
       setAway: (enabled: boolean) => attempt(() => api.setAway(enabled)),
-      resetPairing: () => attempt(() => api.resetPairing(), t.pairingResetDone),
+      resetPairing: () => attempt(() => api.resetPairing(), tRef.current.pairingResetDone),
       scanAgents: () => attempt(() => api.scanAgents()),
       shareAgent: (ref: string, shared: boolean, folder?: string) => attempt(() => api.shareAgent(ref, shared, folder)),
       openLogin: (ref: string) => attempt(() => api.openLogin(ref)),
-      addApi: (p: { name: string; baseUrl: string; apiKey: string; model: string }) => attempt(() => api.addCustomProvider(p), t.apiSaved),
+      addApi: (p: { name: string; baseUrl: string; apiKey: string; model: string }) => attempt(() => api.addCustomProvider(p), tRef.current.apiSaved),
       removeApi: (id: string) => attempt(() => api.deleteCustomProvider(id)),
 
-      connectRemote: (link: string) => attempt(() => api.connectRemote(link), t.connectedRemote),
-      demoRemote: () => attempt(() => api.demoPeer(), t.demoRemoteDone),
+      connectRemote: (link: string) => attempt(() => api.connectRemote(link), tRef.current.connectedRemote),
+      demoRemote: () => attempt(() => api.demoPeer(), tRef.current.demoRemoteDone),
       disconnectRemote: (peerId: string) => attempt(() => api.disconnectRemote(peerId)),
 
       signInGh: () => attempt(() => api.signInGh()),
@@ -190,26 +336,30 @@ function useWorkspace() {
       dismissToast: (id: number) => dispatch({ type: 'toast.dismiss', id }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t]);
+  }, []);
 
-  useEffect(() => { try { localStorage.setItem('nwb_pins', JSON.stringify(pins)); } catch {} }, [pins]);
-
-  // Appearance: follow the OS unless pinned, like the iOS app.
   useEffect(() => {
+    try {
+      localStorage.setItem('nwb_pins', JSON.stringify(pins));
+    } catch {}
+  }, [pins]);
+
+  // Settings that live on <html>; System theme follows the OS live.
+  useEffect(() => {
+    cacheSettings(settings);
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      const dark = appearance === 'dark' || (appearance === 'system' && media.matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    };
+    const apply = () => applyDocumentSettings(settings, media.matches);
     apply();
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [appearance]);
+  }, [settings]);
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
   }, [lang]);
 
-  return { state, actions, t, lang, appearance, pins, drafts };
+  const avatars = useMemo(() => avatarMap(state.localAgents), [state.localAgents]);
+
+  return { state, actions, t, lang, nav, pins, drafts, queues, quotes, settings, avatars };
 }
 
 type Workspace = ReturnType<typeof useWorkspace>;
@@ -217,7 +367,11 @@ const Ctx = createContext<Workspace | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const ws = useWorkspace();
-  return <Ctx.Provider value={ws}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={ws}>
+      <AvatarContext.Provider value={ws.avatars}>{children}</AvatarContext.Provider>
+    </Ctx.Provider>
+  );
 }
 
 export function useStore(): Workspace {
@@ -230,5 +384,7 @@ export function useStore(): Workspace {
 export function selectAgents(state: State) {
   return [...state.localAgents.filter((a) => a.installed), ...state.remoteAgents];
 }
+
+export const SESSION_PROVIDERS = new Set(['claude', 'codex']);
 
 export type { Dict };

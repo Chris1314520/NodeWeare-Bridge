@@ -2,7 +2,7 @@
  * Minimal Electron Desktop Shell for NodeWeare v2.0.
  * Spawns the local NodeWeare Host Server automatically and loads the clean ToDesk-style UI.
  */
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerSaveBlocker, shell, session } = require('electron');
 const path = require('node:path');
 const { mkdirSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -11,6 +11,8 @@ let mainWindow = null;
 let hostInstance = null;
 let closing = false;
 const lanMode = process.argv.includes('--lan');
+// Started by 测试/打开测试窗口.cmd: separate data dir and port, labelled window.
+const testMode = process.env.NWB_TEST === '1';
 if (process.env.NWB_DATA_DIR) {
   const dir = path.resolve(process.env.NWB_DATA_DIR, 'desktop-ui');
   mkdirSync(dir, { recursive: true });
@@ -55,6 +57,9 @@ function installMenu() {
   ]));
 }
 
+let sleepBlocker = null;
+const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'notifications']);
+
 async function createWindow() {
   const hostModuleUrl = pathToFileURL(path.resolve(__dirname, '../src/host-server.mjs')).href;
   const { createNodeWeareHost } = await import(hostModuleUrl);
@@ -62,6 +67,14 @@ async function createWindow() {
     host: lanMode ? '0.0.0.0' : '127.0.0.1',
     port: Number(process.env.NWB_PORT) || 8780,
     useTunnel: process.argv.includes('--tunnel'),
+    // Settings -> Threads -> keep awake: stop the PC sleeping while agents work (screen may still turn off).
+    onKeepAwake: (on) => {
+      if (on && sleepBlocker === null) sleepBlocker = powerSaveBlocker.start('prevent-app-suspension');
+      if (!on && sleepBlocker !== null) {
+        powerSaveBlocker.stop(sleepBlocker);
+        sleepBlocker = null;
+      }
+    },
   });
 
   mainWindow = new BrowserWindow({
@@ -69,8 +82,8 @@ async function createWindow() {
     height: 800,
     minWidth: 920,
     minHeight: 620,
-    backgroundColor: '#FAF8F4',
-    title: 'NodeWeare',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A0A0A' : '#FCFCFC',
+    title: testMode ? 'NodeWeare · 测试窗口（独立数据，不影响正式版）' : 'NodeWeare',
     autoHideMenuBar: false,
     show: false,
     webPreferences: {
@@ -97,10 +110,10 @@ async function createWindow() {
     }
   };
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
-    return permission === 'clipboard-sanitized-write' && (isAdminOrigin(requestingOrigin) || isAdminOrigin(contents?.getURL() || ''));
+    return ALLOWED_PERMISSIONS.has(permission) && (isAdminOrigin(requestingOrigin) || isAdminOrigin(contents?.getURL() || ''));
   });
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    callback(permission === 'clipboard-sanitized-write' && isAdminOrigin(contents?.getURL() || ''));
+    callback(ALLOWED_PERMISSIONS.has(permission) && isAdminOrigin(contents?.getURL() || ''));
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isAdminOrigin(url)) event.preventDefault();
@@ -118,6 +131,14 @@ async function createWindow() {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
     return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
   });
+  // Settings -> About: open the data folder in Explorer. Only the data dir, nothing the page names.
+  ipcMain.removeHandler('nodeweare:open-data-dir');
+  ipcMain.handle('nodeweare:open-data-dir', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+    const { getDataDir } = await import(pathToFileURL(path.resolve(__dirname, '../src/config.mjs')).href);
+    return (await shell.openPath(getDataDir())) === '';
+  });
+  if (testMode) mainWindow.on('page-title-updated', (event) => event.preventDefault());
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('closed', () => { mainWindow = null; });
   installMenu();

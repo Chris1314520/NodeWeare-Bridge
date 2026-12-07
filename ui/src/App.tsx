@@ -1,50 +1,50 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Menu, WifiOff, X } from 'lucide-react';
-import { useStore } from './state/store';
-import { Sidebar } from './components/Sidebar';
-import { ConversationView } from './components/ConversationView';
-import { Home } from './components/Home';
-import { RedlineTray } from './components/RedlineTray';
+/**
+ * App shell, laid out like the iOS app on a wide screen: a navigation rail (the iOS tab bar) and the
+ * current page. Chat-type pages split into a list and a main pane; the rest are single scrolling columns.
+ */
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { WifiOff } from 'lucide-react';
+import { NAV_PAGES, useStore } from './state/store';
+import { NavRail } from './shell/NavRail';
+import { ShellContext } from './shell/shell-context';
+import { useShortcuts } from './shell/useShortcuts';
+import { AgentsPage } from './pages/AgentsPage';
+import { TasksPage } from './pages/TasksPage';
+import { DevicesPage } from './pages/DevicesPage';
+import { ActivityPage } from './pages/ActivityPage';
+import { MePage } from './pages/MePage';
+import { SettingsPage } from './pages/settings/SettingsPage';
 import { NewGroupDialog } from './components/NewGroupDialog';
 import { NewTaskDialog } from './components/NewTaskDialog';
-import { SettingsSheet, type SettingsTab } from './components/SettingsSheet';
 import { Toasts } from './components/Toasts';
+import { Splash } from './components/Splash';
 
 export function App() {
-  const { state, t } = useStore();
+  const { state, t, nav, actions } = useStore();
   const [groupOpen, setGroupOpen] = useState(false);
   const [task, setTask] = useState<{ open: boolean; agentRef: string | null }>({ open: false, agentRef: null });
-  const openTask = useCallback((agentRef: string | null = null) => setTask({ open: true, agentRef }), []);
+  const openNewTask = useCallback((agentRef: string | null = null) => setTask({ open: true, agentRef }), []);
   const closeTask = useCallback(() => setTask((s) => ({ ...s, open: false })), []);
-  const [navOpen, setNavOpen] = useState(false);
-  const [sheet, setSheet] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'pairing' });
-  const active = state.conversations.find((c) => c.id === state.activeId) || null;
-
-  const openSheet = useCallback((tab: SettingsTab) => setSheet({ open: true, tab }), []);
-  const closeSheet = useCallback(() => setSheet((s) => ({ ...s, open: false })), []);
   const closeGroup = useCallback(() => setGroupOpen(false), []);
-  const closeNav = useCallback(() => setNavOpen(false), []);
-  useEffect(() => { closeNav(); }, [state.activeId, closeNav]);
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setNavOpen(true);
-        requestAnimationFrame(() => document.getElementById('workspace-search')?.focus());
-      }
-    };
-    window.addEventListener('keydown', handle);
-    return () => window.removeEventListener('keydown', handle);
-  }, []);
+  const shell = useMemo(() => ({ openNewTask, openNewGroup: () => setGroupOpen(true) }), [openNewTask]);
+  useShortcuts({ setNav: actions.setNav, newTask: openNewTask });
+
+  // Cross-blur page switch, sliding toward the side of the rail item you picked (like the iOS pager).
+  const index = NAV_PAGES.indexOf(nav);
+  const last = useRef({ nav, index, dir: 0 });
+  if (last.current.nav !== nav) last.current = { nav, index, dir: Math.sign(index - last.current.index) };
 
   return (
-    <div className={`app ${navOpen ? 'nav-open' : ''}`}>
-      <Sidebar onNavigate={closeNav} onNewTask={() => { closeNav(); openTask(); }} onNewGroup={() => { closeNav(); setGroupOpen(true); }} onSettings={() => { closeNav(); openSheet('agents'); }} onPair={() => { closeNav(); openSheet('pairing'); }} />
-      {navOpen && <button className="nav-scrim" type="button" onClick={closeNav} aria-label={t.cancel} />}
-      <main className="main">
-        <div className="small-nav">
-          <button type="button" onClick={() => setNavOpen(!navOpen)} aria-expanded={navOpen} aria-label={t.conversations}>{navOpen ? <X size={20} /> : <Menu size={20} />}</button>
-          <span>NodeWeare</span>
+    <ShellContext.Provider value={shell}>
+      <div className="app">
+        <NavRail />
+        <div className="page" key={nav} style={{ '--page-dir': last.current.dir } as React.CSSProperties}>
+          {nav === 'agents' && <AgentsPage />}
+          {nav === 'tasks' && <TasksPage />}
+          {nav === 'devices' && <DevicesPage />}
+          {nav === 'activity' && <ActivityPage />}
+          {nav === 'me' && <MePage />}
+          {nav === 'settings' && <SettingsPage />}
         </div>
         {!state.online && (
           <div className="offline-bar" role="status">
@@ -52,19 +52,11 @@ export function App() {
             {t.reconnecting}
           </div>
         )}
-        {active ? (
-          <ConversationView key={active.id} conv={active} />
-        ) : (
-          <>
-            <RedlineTray />
-            <Home onManage={() => openSheet('remote')} onNewTask={openTask} />
-          </>
-        )}
-      </main>
-      <NewGroupDialog open={groupOpen} onClose={closeGroup} />
-      <NewTaskDialog open={task.open} initialAgentRef={task.agentRef} onClose={closeTask} />
-      <SettingsSheet open={sheet.open} tab={sheet.tab} onTab={(tab) => setSheet({ open: true, tab })} onClose={closeSheet} />
-      <Toasts />
-    </div>
+        <NewGroupDialog open={groupOpen} onClose={closeGroup} />
+        <NewTaskDialog open={task.open} initialAgentRef={task.agentRef} onClose={closeTask} />
+        <Toasts />
+        <Splash />
+      </div>
+    </ShellContext.Provider>
   );
 }

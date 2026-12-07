@@ -9,7 +9,7 @@ import { useStore } from '../state/store';
 import type { ApprovalItem } from '../types';
 import { Button } from './primitives';
 
-function ApprovalCard({ item, settling }: { item: ApprovalItem; settling?: 'approved' | 'rejected' }) {
+export function ApprovalCard({ item, settling }: { item: ApprovalItem; settling?: 'approved' | 'rejected' }) {
   const { t, lang, actions } = useStore();
   const [note, setNote] = useState('');
   const [deciding, setDeciding] = useState<null | 'approve' | 'reject'>(null);
@@ -63,12 +63,14 @@ function ApprovalCard({ item, settling }: { item: ApprovalItem; settling?: 'appr
   );
 }
 
-export function RedlineTray() {
+/** Pending approvals; pass `conversationId` to show only the ones raised in that conversation. */
+export function RedlineTray({ conversationId }: { conversationId?: string } = {}) {
   const { state } = useStore();
-  if (state.approvals.length === 0) return null;
+  const items = conversationId ? state.approvals.filter((a) => a.payload.conversationId === conversationId) : state.approvals;
+  if (items.length === 0) return null;
   return (
     <section className="redline-tray" aria-label="Redline approvals">
-      {state.approvals.map((a) => (
+      {items.map((a) => (
         <ApprovalCard key={a.id} item={a} settling={state.settling[a.id]} />
       ))}
     </section>

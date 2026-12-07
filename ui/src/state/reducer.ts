@@ -2,7 +2,8 @@
  * Single source of truth for the workspace. Pure reducer: server snapshots and SSE events
  * both funnel through here, so the UI can never drift from what the host broadcast.
  */
-import type { AccountInfo, AgentInfo, ApprovalItem, Bootstrap, ChatMessage, Conversation, DeviceInfo, RemotePeerInfo } from '../types';
+import type { AccountInfo, AgentInfo, AppInfo, ApprovalItem, Bootstrap, ChatMessage, Conversation, DeviceInfo, RemotePeerInfo, Settings, TurnsStatus } from '../types';
+import { cachedSettings } from './settings';
 
 export interface Toast {
   id: number;
@@ -27,7 +28,12 @@ export interface State {
   activeId: string | null;
   toasts: Toast[];
   recentFolders: string[];
+  settings: Settings;
+  turns: TurnsStatus;
+  app: AppInfo | null;
 }
+
+const NO_TURNS: TurnsStatus = { running: 0, queued: 0, active: [], waiting: [] };
 
 export const initialState: State = {
   ready: false,
@@ -45,6 +51,9 @@ export const initialState: State = {
   activeId: null,
   toasts: [],
   recentFolders: [],
+  settings: cachedSettings(),
+  turns: NO_TURNS,
+  app: null,
 };
 
 export type Action =
@@ -55,6 +64,7 @@ export type Action =
   | { type: 'toast'; toast: Toast }
   | { type: 'toast.dismiss'; id: number }
   | { type: 'approval.settled'; id: string }
+  | { type: 'settings'; settings: Settings }
   | { type: 'event'; evt: any };
 
 function upsertMessage(list: ChatMessage[] = [], msg: ChatMessage) {
@@ -137,6 +147,10 @@ function applyEvent(state: State, evt: any): State {
       next[idx] = { ...msg, meta: { ...(msg.meta || {}), tools } };
       return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
     }
+    case 'settings.updated':
+      return evt.settings ? { ...state, settings: evt.settings } : state;
+    case 'turns.updated':
+      return { ...state, turns: evt.turns || NO_TURNS };
     case 'approval.created':
       return { ...state, approvals: [...state.approvals.filter((a) => a.id !== evt.item.id), evt.item] };
     case 'approval.updated': {
@@ -169,8 +183,13 @@ export function reducer(state: State, action: Action): State {
         settling: {},
         busy,
         activeId,
+        settings: d.settings || state.settings,
+        turns: d.turns || state.turns,
+        app: d.app || state.app,
       };
     }
+    case 'settings':
+      return { ...state, settings: action.settings };
     case 'online':
       return { ...state, online: action.online };
     case 'select':

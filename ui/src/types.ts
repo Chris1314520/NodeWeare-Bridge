@@ -43,7 +43,38 @@ export interface AgentInfo {
   sharedFolder?: string | null;
   /** Set on agents pulled from another computer */
   access?: 'read-only';
+  /** Set when this contact is a role built on an installed agent (src/agents/personas.mjs). */
+  persona?: Persona;
 }
+
+export type PersonaColor = 'blue' | 'indigo' | 'purple' | 'pink' | 'red' | 'orange' | 'green' | 'teal' | 'gray';
+
+export interface Avatar {
+  emoji: string;
+  color: PersonaColor;
+}
+
+/** An agent profile ("role"): identity, standing instructions and working defaults on top of an engine. */
+export interface Persona {
+  id: string;
+  name: string;
+  handle: string;
+  avatar: Avatar;
+  instructions: string;
+  baseRef: string;
+  baseName: string;
+  model: string;
+  effort: Effort | '';
+  fallbackModel: string;
+  folder: string;
+  permissionMode: PermissionMode;
+  /** 0 = only the global cap applies */
+  maxConcurrent: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PersonaInput = Partial<Omit<Persona, 'createdAt' | 'updatedAt' | 'baseName'>> & { name: string; baseRef: string };
 
 export interface RemotePeerInfo {
   peerDeviceId: string;
@@ -63,7 +94,7 @@ export interface ConversationMember {
   provider: string;
 }
 
-export type GroupMode = 'directed' | 'coordinator' | 'handoff';
+export type GroupMode = 'directed' | 'coordinator' | 'handoff' | 'roundtable' | 'auto';
 
 export type PermissionMode = 'supervised' | 'edits' | 'full';
 
@@ -88,8 +119,20 @@ export interface Conversation {
   workspace?: Workspace | null;
   permissionMode?: PermissionMode;
   sessions?: Record<string, string>;
+  /** Per-task model id ('' = the agent's own default) and reasoning effort ('' = default). */
+  model?: string;
+  effort?: Effort | '';
+  /** Roundtable rounds (1–3). */
+  rounds?: number;
+  /** Latest visible message, so list rows can show it before the messages are loaded. */
+  preview?: { senderType: 'human' | 'agent'; senderName: string; content: string; createdAt: number } | null;
+  createdAt?: number;
   updatedAt: number;
 }
+
+export type GroupPatch = Partial<Pick<Conversation, 'name' | 'mode' | 'leadRef' | 'maxAutoHops' | 'rounds'>> & { memberRefs?: string[] };
+
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type ToolStatus = 'running' | 'approval' | 'blocked' | 'done' | 'error';
 
@@ -132,7 +175,15 @@ export interface ChatMessage {
   status: MessageStatus;
   hopCount: number;
   approvalId: string | null;
-  meta?: { tools?: ToolCall[]; usage?: { costUsd?: number | null; turns?: number | null; durationMs?: number | null } } | null;
+  meta?: {
+    tools?: ToolCall[];
+    usage?: { costUsd?: number | null; turns?: number | null; durationMs?: number | null };
+    /** Roundtable round this reply belongs to; `passed` = the agent had nothing to add. */
+    round?: number;
+    passed?: boolean;
+    /** Auto-pick note: who the lead chose. */
+    pick?: { ref: string; by: string; how: string };
+  } | null;
   createdAt: number;
 }
 
@@ -155,6 +206,70 @@ export interface ApprovalItem {
   };
 }
 
+/** Every user preference, keyed like the host schema (src/settings/schema.mjs). */
+export interface Settings {
+  'appearance.theme': 'system' | 'light' | 'dark';
+  'appearance.language': 'auto' | 'zh' | 'en' | 'ja';
+  'appearance.textSize': 'small' | 'medium' | 'large';
+  'appearance.contrast': 'standard' | 'high';
+  'appearance.showAgentIcons': boolean;
+  'appearance.splash': boolean;
+  'appearance.reduceMotion': boolean;
+  'chat.sendShortcut': 'enter' | 'mod-enter';
+  'chat.followUp': 'queue' | 'steer';
+  'chat.toolDisplay': 'collapsed' | 'expanded';
+  'chat.streaming': boolean;
+  'chat.timeFormat': 'system' | '12h' | '24h';
+  'chat.width': 'standard' | 'wide';
+  'agents.defaultAgent': string;
+  'agents.claudeModel': string;
+  'agents.codexModel': string;
+  'agents.defaultEffort': Effort | '';
+  'agents.defaultPermission': PermissionMode;
+  'agents.fallbackModel': string;
+  'agents.autoTitle': boolean;
+  'threads.maxConcurrent': number;
+  'threads.keepAwake': boolean;
+  'workspace.worktreeDir': string;
+  'workspace.branchPrefix': string;
+  'workspace.isolateByDefault': boolean;
+  'workspace.cleanupOnDelete': boolean;
+  'diff.layout': 'stacked' | 'split';
+  'diff.ignoreWhitespace': boolean;
+  'diff.collapseFiles': boolean;
+  'diff.colors': 'red-green' | 'blue-orange';
+  'diff.openOnFinish': boolean;
+  'notifications.onDone': boolean;
+  'notifications.onApproval': boolean;
+  'notifications.sound': boolean;
+  'notifications.toasts': boolean;
+}
+
+export type SettingKey = keyof Settings;
+
+export interface TurnInfo {
+  id: number;
+  since: number;
+  startedAt?: number;
+  conversationId: string | null;
+  agentRef: string;
+  agentName: string;
+}
+
+/** Local agent turns running now and waiting for a free slot (Settings → Threads). */
+export interface TurnsStatus {
+  running: number;
+  queued: number;
+  active: TurnInfo[];
+  waiting: TurnInfo[];
+}
+
+export interface AppInfo {
+  version: string;
+  dataDir: string;
+  platform: string;
+}
+
 export interface Bootstrap {
   device: DeviceInfo;
   account: AccountInfo | null;
@@ -166,4 +281,7 @@ export interface Bootstrap {
   pendingApprovals: ApprovalItem[];
   recentFolders?: string[];
   permissionModes?: PermissionMode[];
+  settings?: Settings;
+  turns?: TurnsStatus;
+  app?: AppInfo;
 }

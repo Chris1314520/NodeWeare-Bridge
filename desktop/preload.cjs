@@ -7,4 +7,6 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nodeweare', {
   /** Opens the OS folder picker; resolves to an absolute path or null when cancelled. */
   pickFolder: () => ipcRenderer.invoke('nodeweare:pick-folder'),
+  /** Opens NodeWeare's own data folder in the file manager. */
+  openDataDir: () => ipcRenderer.invoke('nodeweare:open-data-dir'),
 });

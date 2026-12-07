@@ -1,0 +1,759 @@
+/*
+ * iOS building blocks (components/ios.tsx) and the single-column pages built from them.
+ * Mirrors the phone app: large titles, ElevatedCard, coloured icon badges, inset-divided rows.
+ */
+
+/* ---------- Large title ---------- */
+.ios-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ios-title-text {
+  min-width: 0;
+}
+.ios-title h1 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 30px;
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.022em;
+}
+.ios-title p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ios-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+.ios-title-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-top: 3px;
+}
+.icon-btn.is-accent {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: 50%;
+}
+.icon-btn.is-accent:hover {
+  color: var(--on-accent);
+  background: var(--accent-ink);
+}
+
+/* ---------- Badge ---------- */
+.ios-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: calc(var(--size) * 0.27);
+  color: #fff;
+  background: var(--badge);
+  box-shadow: inset 0 0 0 0.8px rgb(255 255 255 / 0.18);
+}
+
+/* ---------- ElevatedCard ---------- */
+.ios-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  box-shadow: var(--card-shadow);
+  min-width: 0;
+}
+.ios-card.is-flush {
+  gap: 0;
+  padding: 0;
+}
+.ios-card.is-flush > :first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+.ios-card.is-flush > :last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+.ios-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.ios-card.is-flush > .ios-card-head {
+  padding: 15px 16px 9px;
+}
+.ios-card-head h2 {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.ios-card-head h2 svg {
+  flex: none;
+  color: var(--accent);
+}
+.ios-card-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.ios-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 -6px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.card-form {
+  display: grid;
+  gap: 12px;
+}
+.ios-card.is-flush > .card-form {
+  padding: 4px 16px 16px;
+}
+.card-empty {
+  margin: 0;
+  padding: 6px 16px 18px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* ---------- Row ---------- */
+.ios-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 9px 16px;
+  text-align: left;
+}
+/* inset divider: after the badge when the row has one, like the iOS grouped list */
+:is(.ios-row, .ios-card-head, .device-hero, .agent-row) + :is(.ios-row, .agent-row)::before,
+.sched-row + .sched-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  border-top: 0.85px solid var(--line);
+}
+.ios-card-head + .ios-row::before {
+  right: 16px;
+}
+.ios-row.has-icon::before {
+  left: 58px;
+}
+.ios-row.is-button {
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.ios-row.is-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.ios-row.is-button:disabled,
+.ios-row.is-disabled {
+  opacity: 0.5;
+}
+.ios-row-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ios-row-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.ios-row-title.is-danger {
+  color: var(--redline);
+}
+.ios-row-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.ios-row-value {
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  text-align: right;
+  color: var(--ink-2);
+}
+.ios-row-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.ios-chevron {
+  flex: none;
+  color: var(--ink-3);
+}
+
+/* ---------- Segmented control (any number of options) ---------- */
+.segmented.ios-seg {
+  grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.segmented.ios-seg .segmented-thumb {
+  width: calc((100% - 6px) / var(--n, 3));
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.04);
+  transition: transform 420ms var(--spring-bounce);
+}
+.segmented.ios-seg button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 8px;
+}
+.segmented.ios-seg button[aria-checked='true'] {
+  font-weight: 600;
+}
+.segmented.ios-seg.is-sm button {
+  height: 24px;
+  font-size: 12px;
+}
+:root[data-theme='dark'] .segmented.ios-seg .segmented-thumb {
+  background: var(--paper-3);
+}
+
+/* ---------- Stat tiles, pills ---------- */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.ios-stat {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  box-shadow: var(--card-shadow);
+}
+.ios-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.ios-stat-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.ios-stat.tone-accent .ios-stat-value {
+  color: var(--accent);
+}
+.ios-stat.tone-ok .ios-stat-value {
+  color: var(--ok);
+}
+.ios-stat.tone-redline .ios-stat-value {
+  color: var(--redline);
+}
+.ios-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-2);
+  background: var(--surface-muted);
+}
+.ios-pill.tone-accent {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.ios-pill.tone-ok {
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+.ios-pill.tone-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.ios-pill.tone-redline {
+  color: var(--redline-ink);
+  background: var(--redline-soft);
+}
+
+/* ---------- Search ---------- */
+.ios-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: var(--ink-3);
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  transition: border-color var(--t-fast), box-shadow var(--t-mid);
+}
+.ios-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ios-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.ios-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.ios-search button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--surface);
+  background: var(--ink-3);
+}
+
+/* ---------- Empty state ---------- */
+.ios-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 380px;
+  margin: auto;
+  padding: 48px 24px;
+  text-align: center;
+}
+.ios-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 6px;
+  border-radius: 20px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ios-empty h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.ios-empty p {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+/* ---------- Scrolling page ---------- */
+.ios-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ios-page-inner {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 30px 28px 64px;
+}
+.ios-page-inner.is-wide {
+  max-width: 980px;
+}
+.main-pane .ios-page {
+  background: var(--chat-canvas);
+}
+
+/* ---------- Settings ---------- */
+.section-index {
+  display: grid;
+  gap: 1px;
+  padding: 6px;
+}
+.index-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.index-row:hover {
+  background: var(--hover);
+}
+.index-row.is-active {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.settings-group {
+  display: grid;
+  gap: 12px;
+}
+.select-setting {
+  width: auto;
+  min-width: 150px;
+  max-width: 260px;
+}
+.text-setting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.text-setting .input {
+  width: 240px;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.stepper .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.stepper .icon-btn:disabled {
+  opacity: 0.35;
+}
+.stepper-value {
+  min-width: 36px;
+  text-align: center;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.rule-card,
+.shortcut-table {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  box-shadow: var(--card-shadow);
+}
+.rule-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--redline-ink);
+}
+.rule-card .hint {
+  margin: 0;
+}
+.rule-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.rule-list li::marker {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.shortcut-table {
+  gap: 0;
+  padding: 4px 16px;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  font-size: 13.5px;
+}
+.shortcut-row + .shortcut-row {
+  border-top: 0.85px solid var(--line);
+}
+.kbd-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+kbd {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font: 600 11.5px/1.5 var(--mono);
+  color: var(--ink-2);
+  background: var(--surface-muted);
+  border: 0.85px solid var(--line);
+  border-bottom-width: 2px;
+}
+
+/* Local agents list inside a flush card */
+.agent-row {
+  position: relative;
+  padding: 12px 16px;
+}
+.agent-row.is-muted {
+  opacity: 0.55;
+}
+.agent-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-row-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.agent-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.agent-row-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.agent-row .share-folder {
+  margin: 10px 0 2px 46px;
+}
+
+/* ---------- Devices ---------- */
+.device-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 16px;
+}
+.device-hero-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  color: #fff;
+  background: linear-gradient(135deg, #1b4ed8, #4f46e5);
+  box-shadow: inset 0 0 0 0.8px rgb(255 255 255 / 0.24), 0 6px 16px -8px rgb(27 78 216 / 0.6);
+}
+.device-hero-text {
+  flex: 1;
+  min-width: 0;
+}
+.device-hero-text h2,
+.me-hero-text h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-hero-text p,
+.me-hero-text p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ios-row-value .mono {
+  font-size: 12px;
+}
+
+/* ---------- Me ---------- */
+.me-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.me-hero-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  object-fit: cover;
+  font-size: 24px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #7357eb, #1b4ed8);
+}
+.me-hero-text {
+  flex: 1;
+  min-width: 0;
+}
+.me-foot {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 22px 0 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- Activity ---------- */
+.history-list {
+  display: grid;
+  gap: 12px;
+}
+.history-card {
+  gap: 6px;
+  padding: 16px 18px;
+}
+.history-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.history-time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.history-title {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.history-who {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.history-card .redline-reasons {
+  margin: 2px 0 0;
+}
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 2px;
+}
+.history-actions:empty {
+  display: none;
+}
+.history-actions .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.redline-tray.is-page {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+
+/* ---------- Tasks: schedule overview ---------- */
+.sched-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 8px 12px 8px 16px;
+  font-size: 13.5px;
+}
+.sched-row.is-waiting {
+  color: var(--warn);
+}
+.sched-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  text-align: left;
+  color: var(--ink);
+}
+.sched-name:hover {
+  color: var(--accent);
+}
+.sched-agent {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.sched-time {
+  flex: none;
+  min-width: 70px;
+  font-size: 12px;
+  text-align: right;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.ios-card-head + .card-empty {
+  padding-top: 2px;
+}

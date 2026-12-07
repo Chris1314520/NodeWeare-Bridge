@@ -1,0 +1,476 @@
+/*
+ * v3.1: agent profile cards, the role editor, group members, quote replies and roundtable passes.
+ * Same language as ios.css (elevated cards, inset rows, iOS palette) and chat.css (bubbles).
+ */
+
+/* ---------- Avatars with a role emoji ---------- */
+.agent-mark.has-emoji {
+  font-size: calc(var(--size) * 0.56);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* Chat header avatar opens the profile / member list */
+.chat-who {
+  display: inline-grid;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--spring-bounce);
+}
+.chat-who:hover {
+  transform: scale(1.05);
+}
+.chat-who:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Profile card ---------- */
+.agent-profile {
+  display: grid;
+  gap: 14px;
+}
+.profile-hero {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 18px;
+  padding: 22px;
+}
+.profile-hero-text {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.profile-hero-text h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.profile-handle {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.profile-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.profile-hero-text .hint {
+  margin: 0;
+}
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-instructions h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.profile-instructions-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.profile-path {
+  direction: rtl;
+  text-align: left;
+}
+.profile-skills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 260px;
+}
+.chip-mini {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+/* compact = inside the chat side panel */
+.agent-profile.is-compact {
+  gap: 10px;
+}
+.agent-profile.is-compact .profile-hero {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 14px;
+}
+.agent-profile.is-compact .profile-hero-text h2 {
+  font-size: 18px;
+}
+.agent-profile.is-compact .profile-pills {
+  justify-content: center;
+}
+.agent-profile.is-compact .profile-actions .btn {
+  flex: 1;
+  justify-content: center;
+}
+.agent-profile.is-compact .ios-row-value {
+  max-width: 62%;
+}
+
+.role-note {
+  margin: 0;
+  padding: 0 6px;
+  text-align: center;
+}
+
+/* ---------- Role editor ---------- */
+.role-hero {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 16px;
+}
+.role-hero-fields {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.role-hero-fields .hint {
+  margin: 0;
+}
+.input.role-name-input {
+  height: 44px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.role-instructions {
+  min-height: 132px;
+  resize: vertical;
+  line-height: 1.6;
+}
+.ios-card > .hint {
+  margin: 0;
+}
+.ios-row.is-stacked {
+  align-items: flex-start;
+  padding-top: 13px;
+  padding-bottom: 13px;
+}
+.ios-row.is-stacked .ios-row-text {
+  gap: 10px;
+}
+.ios-row .inline-form {
+  align-items: center;
+}
+.ios-row .inline-form .input {
+  width: 230px;
+}
+.ios-row-control > .input.input-sm:not(.select-setting) {
+  width: 230px;
+}
+
+.avatar-picker {
+  display: grid;
+  gap: 10px;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.swatch {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  color: #fff;
+  background: linear-gradient(135deg, var(--from), var(--to));
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--spring-bounce), box-shadow var(--t-fast);
+}
+.swatch:hover {
+  transform: scale(1.08);
+}
+.swatch.is-on {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+.emoji-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.emoji-pick {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0.85px solid transparent;
+  border-radius: 9px;
+  font-size: 17px;
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.emoji-pick:hover {
+  background: var(--hover);
+}
+.emoji-pick.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.input.emoji-input {
+  width: 96px;
+  margin-left: 6px;
+}
+
+/* ---------- Group members (side panel) ---------- */
+.members {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.members > .btn {
+  justify-self: start;
+}
+.members-count {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.members-list {
+  display: grid;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+}
+.members-list.is-adding {
+  border-style: dashed;
+}
+.member-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 12px;
+}
+.member-row:hover {
+  background: var(--hover);
+}
+.member-row.is-gone {
+  opacity: 0.55;
+}
+.member-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.member-main:disabled {
+  cursor: default;
+}
+.member-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.member-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.member-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.member-tools {
+  display: flex;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0;
+  transition: opacity var(--t-fast);
+}
+.member-row:hover .member-tools,
+.member-row:focus-within .member-tools {
+  opacity: 1;
+}
+.member-add-icon {
+  margin-left: auto;
+  color: var(--accent);
+}
+.lead-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: #a16207;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+}
+:root[data-theme='dark'] .lead-badge {
+  color: #fbbf24;
+}
+.members-hint {
+  margin: 2px 0 0;
+}
+.members-profile {
+  display: grid;
+  gap: 10px;
+}
+.members-profile > .btn {
+  justify-self: start;
+}
+
+/* ---------- Quote replies ---------- */
+.quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 6px;
+  padding: 7px 8px 7px 12px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  border-left: 3px solid var(--accent);
+  animation: pop-in 200ms var(--spring-bounce) both;
+}
+.quote-bar > svg {
+  flex: none;
+  color: var(--accent);
+}
+.quote-bar-text {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.quote-bar-text strong {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+.quote-bar-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote-bar button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--ink-2);
+  background: none;
+  cursor: pointer;
+}
+.quote-bar button:hover {
+  background: var(--hover);
+}
+
+/* the quoted message inside a sent bubble */
+.quote-ref {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border-left: 2.5px solid color-mix(in srgb, var(--on-accent) 75%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: normal;
+  background: color-mix(in srgb, var(--on-accent) 16%, transparent);
+}
+.quote-ref strong {
+  font-weight: 650;
+}
+.quote-ref span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  opacity: 0.88;
+}
+
+/* hover action: quote this message */
+.line-action {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-3);
+  background: none;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast);
+}
+.line:hover .line-action,
+.line-action:focus-visible {
+  opacity: 1;
+}
+.line-action:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.line-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- Roundtable: "nothing to add" ---------- */
+.line-pass {
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.line-pass .tag {
+  font-size: 10.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-bar {
+    animation: none;
+  }
+}
+:root[data-motion='reduce'] .quote-bar {
+  animation: none;
+}

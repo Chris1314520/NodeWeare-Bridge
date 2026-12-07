@@ -1,0 +1,177 @@
+/* ============ Motion ported from the iOS app ============
+ * 1. Triangle logo: one-edge whip spin with motion-blur ghosts (Logo.tsx)
+ * 2. Launch splash: spin, then rack-focus handoff to the app (Splash.tsx)
+ * 3. Page switch: cross-blur + small counter-slide, like the iOS pager
+ * 4. Spring press: controls dip on press and spring back on release
+ */
+
+:root {
+  --logo-ink: #161618;
+  /* iOS AppMetrics.bounceSpring = spring(response .26, damping .62), sampled over 480 ms */
+  --spring-bounce: linear(0, 0.131, 0.397, 0.668, 0.877, 1.008, 1.069, 1.083, 1.071, 1.048, 1.026, 1.009, 0.999, 0.994, 0.993, 0.994, 0.996, 0.998, 0.999, 1, 1);
+  --spring-bounce-dur: 480ms;
+  /* iOS AppMetrics.pageSpring = spring(response .36, damping .86), sampled over 500 ms */
+  --spring-page: linear(0, 0.074, 0.231, 0.407, 0.568, 0.701, 0.803, 0.877, 0.928, 0.962, 0.983, 0.995, 1.001, 1.004, 1.005, 1.005, 1.004, 1.003, 1.002, 1.002, 1);
+  --page-blur: 14px;
+}
+:root[data-theme='dark'] {
+  --logo-ink: #f5f5f7;
+}
+
+/* ---------- Logo ---------- */
+.logo-spin {
+  display: inline-grid;
+  border-radius: 7px;
+  transition: scale var(--spring-bounce-dur) var(--spring-bounce);
+}
+.logo-spin:active {
+  scale: 0.86;
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+.logo-stack {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.logo-stack .logo-mark {
+  position: absolute;
+  inset: 0;
+}
+.logo-stack .logo-main {
+  z-index: 1;
+}
+.logo-stack .logo-ghost {
+  opacity: 0;
+}
+
+/* ---------- Launch splash ---------- */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--paper);
+  cursor: default;
+}
+.splash-glow {
+  position: absolute;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 12%, transparent) 0, transparent 70%);
+}
+:root[data-theme='dark'] .splash-glow {
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 24%, transparent) 0, transparent 70%);
+}
+.splash .logo-stack {
+  grid-area: 1 / 1;
+}
+
+/* ---------- Page switch (home <-> tasks/conversations) ---------- */
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: page-in 460ms var(--spring-page) both;
+}
+/* A different chat / section inside a page pulls into focus the same way, without the slide. */
+.focus-swap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: focus-in 380ms var(--spring-page) both;
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    filter: blur(var(--page-blur));
+    transform: translateX(calc(var(--page-dir, 0) * var(--slide))) scale(0.985);
+  }
+  /* blur clears before the slide settles, so text is readable early */
+  60% {
+    filter: blur(0);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
+/* Settings tabs and the share-folder form get the same focus pull */
+.sheet-body > *,
+.share-folder {
+  animation-name: focus-in;
+}
+@keyframes focus-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(var(--rise));
+  }
+}
+
+/* ---------- Spring press ---------- */
+.btn,
+.icon-btn,
+.send-btn,
+.agent-choice-item,
+.segmented button,
+.rail-item,
+.list-row,
+.ios-row.is-button,
+.chip {
+  transition-property: background, border-color, color, opacity, box-shadow, scale;
+  transition-duration: var(--t-fast), var(--t-fast), var(--t-fast), var(--t-fast), var(--t-mid), var(--spring-bounce-dur);
+  transition-timing-function: ease, ease, ease, ease, ease, var(--spring-bounce);
+}
+:is(.btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .chip):active:not(:disabled) {
+  transform: none;
+  scale: 0.95;
+  transition-duration: var(--t-fast), var(--t-fast), var(--t-fast), var(--t-fast), var(--t-mid), 90ms;
+  transition-timing-function: ease, ease, ease, ease, ease, ease-out;
+}
+.icon-btn:active:not(:disabled) {
+  scale: 0.88;
+}
+/* Big tappable rows dip less, like SpringPressButtonStyle(scale: 0.98) on iOS */
+:is(.rail-item, .list-row, .ios-row.is-button):active:not(:disabled) {
+  scale: 0.98;
+  transition-duration: var(--t-fast), var(--t-fast), var(--t-fast), var(--t-fast), var(--t-mid), 90ms;
+  transition-timing-function: ease, ease, ease, ease, ease, ease-out;
+}
+
+/* Reduced motion: the OS setting, or Settings → Appearance → reduce motion (html[data-motion=reduce]). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --page-blur: 0px;
+    --rise: 0px;
+    --slide: 0px;
+  }
+  .page,
+  .focus-swap {
+    animation-duration: 160ms;
+    animation-timing-function: ease-out;
+  }
+  .logo-spin:active,
+  :is(.btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .rail-item, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
+    scale: none;
+  }
+}
+:root[data-motion='reduce'] {
+  --page-blur: 0px;
+  --rise: 0px;
+  --slide: 0px;
+}
+:root[data-motion='reduce'] :is(.page, .focus-swap) {
+  animation-duration: 160ms;
+  animation-timing-function: ease-out;
+}
+:root[data-motion='reduce'] :is(.logo-spin, .btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .rail-item, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
+  scale: none;
+}

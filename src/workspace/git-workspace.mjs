@@ -38,15 +38,25 @@ export async function inspectFolder(dir) {
   }
 }
 
-/** Creates an isolated worktree on a new branch from the repo's current HEAD. */
-export async function createWorktree({ repoRoot, label }) {
+/** Branch prefix: letters, digits, `._-/` only, at most one trailing slash, never starting with `-`. */
+export function cleanBranchPrefix(prefix) {
+  const p = String(prefix ?? 'nodeweare/').replace(/[^A-Za-z0-9._\-/]/g, '').replace(/\/{2,}/g, '/').replace(/\.{2,}/g, '.').replace(/^[-/.]+/, '');
+  if (!p) return '';
+  return p.endsWith('/') || p.endsWith('-') ? p : `${p}/`;
+}
+
+/**
+ * Creates an isolated worktree on a new branch from the repo's current HEAD.
+ * @param {{ repoRoot: string, label?: string, baseDir?: string, branchPrefix?: string }} opts
+ */
+export async function createWorktree({ repoRoot, label, baseDir = '', branchPrefix = 'nodeweare/' }) {
   const info = await inspectFolder(repoRoot);
   if (!info.isGit) throw new Error('This folder is not a git repository.');
   if (!info.hasCommits) throw new Error('The repository has no commits yet; make one commit before isolating tasks.');
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const slug = String(label || 'task').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'task';
-  const branch = `nodeweare/${slug}-${id}`;
-  const parent = join(getDataDir(), 'worktrees');
+  const branch = `${cleanBranchPrefix(branchPrefix)}${slug}-${id}`;
+  const parent = baseDir ? resolve(baseDir) : join(getDataDir(), 'worktrees');
   mkdirSync(parent, { recursive: true });
   const path = join(parent, `${basename(info.repoRoot)}-${id}`);
   await git(['worktree', 'add', '-b', branch, path, 'HEAD'], info.repoRoot);
@@ -77,12 +87,12 @@ function parsePorcelain(text) {
 }
 
 /** Changed files in a workspace relative to HEAD (including untracked files), with line counts. */
-export async function listChanges(dir) {
+export async function listChanges(dir, { ignoreWhitespace = false } = {}) {
   const info = await inspectFolder(dir);
   if (!info.isGit) return { isGit: false, files: [] };
   const [porcelain, numstat] = await Promise.all([
     git(['status', '--porcelain=v1', '-uall'], dir),
-    info.hasCommits ? git(['diff', '--numstat', 'HEAD'], dir).catch(() => '') : Promise.resolve(''),
+    info.hasCommits ? git(['diff', '--numstat', ...(ignoreWhitespace ? ['-w'] : []), 'HEAD'], dir).catch(() => '') : Promise.resolve(''),
   ]);
   const counts = new Map();
   for (const line of numstat.split('\n').filter(Boolean)) {
@@ -105,25 +115,44 @@ export async function listChanges(dir) {
 }
 
 /** Unified diff for one file (untracked files are shown as fully added). */
-export async function fileDiff(dir, file) {
+export async function fileDiff(dir, file, { ignoreWhitespace = false } = {}) {
   const target = resolve(dir, file);
   if (!isInside(dir, target)) throw new Error('Path escapes the workspace.');
-  let diff = await git(['diff', 'HEAD', '--', file], dir).catch(() => '');
+  let diff = await git(['diff', ...(ignoreWhitespace ? ['-w'] : []), 'HEAD', '--', file], dir).catch(() => '');
   if (!diff && existsSync(target)) {
-    const body = readFileSync(target, 'utf8');
-    diff = `--- /dev/null\n+++ b/${file}\n${body.split('\n').map((l) => `+${l}`).join('\n')}`;
+    // Same shape git gives a new file: a hunk header (so line numbers start at 1), no phantom last line.
+    const lines = readFileSync(target, 'utf8').replace(/\r\n/g, '\n').split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    diff = `--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}\n`;
   }
   return diff.length > MAX_DIFF_BYTES ? `${diff.slice(0, MAX_DIFF_BYTES)}\n… diff truncated` : diff;
 }
 
+const cleanIdentity = (value) => String(value || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 120);
+
+/**
+ * `-c user.name=… -c user.email=…` for whichever of the two git has no value for in `dir`, so a computer
+ * that never ran `git config --global user.email` can still commit (signed as `fallbackAuthor`).
+ */
+async function identityArgs(dir, fallbackAuthor) {
+  if (!fallbackAuthor) return [];
+  const args = [];
+  for (const key of ['name', 'email']) {
+    const set = (await git(['config', '--get', `user.${key}`], dir).catch(() => '')).trim();
+    const value = cleanIdentity(fallbackAuthor[key]);
+    if (!set && value) args.push('-c', `user.${key}=${value}`);
+  }
+  return args;
+}
+
 /** Commits everything in the workspace to its current branch. */
-export async function commitAll(dir, message) {
+export async function commitAll(dir, message, { fallbackAuthor = null } = {}) {
   const msg = String(message || '').trim();
   if (!msg) throw new Error('Commit message is required.');
   await git(['add', '-A'], dir);
   const staged = (await git(['diff', '--cached', '--name-only'], dir)).trim();
   if (!staged) throw new Error('Nothing to commit.');
-  await git(['commit', '-m', msg.slice(0, 2000)], dir);
+  await git([...(await identityArgs(dir, fallbackAuthor)), 'commit', '-m', msg.slice(0, 2000)], dir);
   const sha = (await git(['rev-parse', '--short', 'HEAD'], dir)).trim();
   return { sha, files: staged.split('\n').length };
 }

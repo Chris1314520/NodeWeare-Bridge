@@ -3,6 +3,9 @@ import { Check } from 'lucide-react';
 import { selectAgents, useStore } from '../state/store';
 import type { GroupMode } from '../types';
 import { AgentMark, Button, Dialog, Field } from './primitives';
+import { Segmented } from './ios';
+import { useGroupModes } from './chat/GroupToolbar';
+import { format } from '../lib/i18n';
 
 export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { state, t, actions } = useStore();
@@ -11,7 +14,9 @@ export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () =
   const [members, setMembers] = useState<string[]>([]);
   const [mode, setMode] = useState<GroupMode>('directed');
   const [lead, setLead] = useState('');
+  const [rounds, setRounds] = useState('2');
   const [busy, setBusy] = useState(false);
+  const modeOptions = useGroupModes();
 
   useEffect(() => {
     if (!open) return;
@@ -20,6 +25,7 @@ export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () =
     setMembers(initial);
     setLead(initial[0] || '');
     setMode('directed');
+    setRounds('2');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -31,16 +37,13 @@ export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const create = async () => {
     setBusy(true);
-    const ok = await actions.createGroup({ name: name.trim(), memberRefs: members, mode, leadRef: lead || members[0] });
+    const ok = await actions.createGroup({ name: name.trim(), memberRefs: members, mode, leadRef: lead || members[0], rounds: Number(rounds) });
     setBusy(false);
     if (ok) onClose();
   };
 
-  const modes: Array<[GroupMode, string, string]> = [
-    ['directed', t.modeDirected, t.modeDirectedHint],
-    ['coordinator', t.modeCoordinator, t.modeCoordinatorHint],
-    ['handoff', t.modeHandoff, t.modeHandoffHint],
-  ];
+  const modes: Array<[GroupMode, string, string]> = modeOptions.map((o) => [o.value, o.label, o.hint || '']);
+  const leadMatters = mode !== 'directed' && members.length > 1;
 
   return (
     <Dialog
@@ -92,8 +95,15 @@ export function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () =
         </div>
       </div>
 
-      {mode === 'coordinator' && members.length > 1 && (
-        <Field label={t.lead}>
+      {mode === 'roundtable' && (
+        <div className="field">
+          <span className="field-label">{t.roundsLabel}</span>
+          <Segmented<string> size="sm" label={t.roundsLabel} value={rounds} onChange={setRounds} options={['1', '2', '3'].map((n) => [n, format(t.roundsN, { n })])} />
+        </div>
+      )}
+
+      {leadMatters && (
+        <Field label={t.lead} hint={t.memberLeadHint}>
           <select className="input" value={lead} onChange={(e) => setLead(e.target.value)}>
             {members.map((ref) => (
               <option key={ref} value={ref}>

@@ -2,7 +2,26 @@
  * Typed client for the loopback Admin API. Every request is JSON — the host rejects
  * anything else, which is what keeps cross-site pages from driving local agents.
  */
-import type { AgentInfo, Bootstrap, ChangedFile, ChatMessage, Conversation, DeviceInfo, FolderInfo, GroupMode, PermissionMode, RemotePeerInfo, AccountInfo } from '../types';
+import type {
+  AccountInfo,
+  AgentInfo,
+  ApprovalItem,
+  Bootstrap,
+  ChangedFile,
+  ChatMessage,
+  Conversation,
+  DeviceInfo,
+  Effort,
+  FolderInfo,
+  GroupMode,
+  GroupPatch,
+  PermissionMode,
+  Persona,
+  PersonaInput,
+  RemotePeerInfo,
+  Settings,
+  TurnsStatus,
+} from '../types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -31,6 +50,12 @@ const enc = encodeURIComponent;
 export const api = {
   bootstrap: () => request<Bootstrap & { ok: true }>('GET', '/api/bootstrap'),
 
+  settings: () => request<{ settings: Settings }>('GET', '/api/settings'),
+  patchSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>('PATCH', '/api/settings', patch),
+  resetSettings: (scope: string | null = null) => request<{ settings: Settings }>('POST', '/api/settings/reset', { scope }),
+  activity: (limit = 100) => request<{ items: ApprovalItem[] }>('GET', `/api/activity?limit=${limit}`),
+  turns: () => request<{ turns: TurnsStatus }>('GET', '/api/turns'),
+
   setAway: (enabled: boolean) => request<{ awayMode: boolean }>('POST', '/api/away', { enabled }),
   resetPairing: () => request<{ device: DeviceInfo }>('POST', '/api/pairing/reset'),
 
@@ -42,6 +67,9 @@ export const api = {
   deleteCustomProvider: (id: string) => request<{ localAgents: AgentInfo[] }>('DELETE', `/api/providers/custom/${enc(id)}`),
   openLogin: (ref: string) => request<{ launched: boolean; command: string; hint?: string }>('POST', '/api/providers/login', { ref }),
 
+  savePersona: (input: PersonaInput & { id?: string }) => request<{ persona: Persona; localAgents: AgentInfo[] }>('POST', '/api/personas', input),
+  deletePersona: (id: string) => request<{ localAgents: AgentInfo[] }>('DELETE', `/api/personas/${enc(id)}`),
+
   signInGh: () => request<{ account: AccountInfo }>('POST', '/api/auth/login-gh'),
   signInLocal: (name: string) => request<{ account: AccountInfo }>('POST', '/api/auth/login-local', { name }),
   signOut: () => request('POST', '/api/auth/logout'),
@@ -52,20 +80,23 @@ export const api = {
   disconnectRemote: (peerId: string) => request('DELETE', `/api/remote/${enc(peerId)}`),
 
   openDm: (agentRef: string) => request<{ conversation: Conversation }>('POST', '/api/conversations/dm', { agentRef }),
-  createGroup: (g: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string }) =>
+  createGroup: (g: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string; rounds?: number }) =>
     request<{ conversation: Conversation }>('POST', '/api/conversations/group', g),
-  updateConversation: (id: string, patch: Partial<Pick<Conversation, 'name' | 'mode' | 'leadRef' | 'maxAutoHops'>>) =>
+  updateConversation: (id: string, patch: GroupPatch) =>
     request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, patch),
   deleteConversation: (id: string) => request('DELETE', `/api/conversations/${enc(id)}`),
   messages: (id: string) => request<{ messages: ChatMessage[] }>('GET', `/api/conversations/${enc(id)}/messages`),
-  send: (id: string, content: string) => request('POST', `/api/conversations/${enc(id)}/messages`, { content }),
+  send: (id: string, content: string, replyToId: string | null = null) =>
+    request('POST', `/api/conversations/${enc(id)}/messages`, { content, ...(replyToId ? { replyToId } : {}) }),
   stop: (id: string) => request('POST', `/api/conversations/${enc(id)}/stop`),
 
   inspectFolder: (path: string) => request<{ folder: FolderInfo }>('POST', '/api/workspace/inspect', { path }),
-  createTask: (t: { name: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode }) =>
+  createTask: (t: { name?: string; agentRef: string; cwd: string; isolate?: boolean; permissionMode?: PermissionMode; model?: string; effort?: Effort | '' }) =>
     request<{ conversation: Conversation }>('POST', '/api/conversations/task', t),
   setPermissionMode: (id: string, permissionMode: PermissionMode) =>
     request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, { permissionMode }),
+  setModel: (id: string, patch: { model?: string; effort?: Effort | '' }) =>
+    request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, patch),
   changes: (id: string) => request<{ isGit: boolean; branch?: string; files: ChangedFile[] }>('GET', `/api/conversations/${enc(id)}/changes`),
   diff: (id: string, file: string) => request<{ diff: string }>('GET', `/api/conversations/${enc(id)}/diff?file=${enc(file)}`),
   commit: (id: string, message: string) => request<{ sha: string; files: number }>('POST', `/api/conversations/${enc(id)}/commit`, { message }),

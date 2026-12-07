@@ -218,23 +218,46 @@ select.input {
   width: var(--size);
   height: var(--size);
   border-radius: calc(var(--size) * 0.3);
-  background: color-mix(in srgb, var(--tint) 12%, var(--paper));
-  color: var(--tint);
-  font-size: calc(var(--size) * 0.46);
-  font-weight: 600;
+  background: linear-gradient(135deg, var(--from), var(--to));
+  color: #fff;
+  font-size: calc(var(--size) * 0.44);
+  font-weight: 650;
+  letter-spacing: -0.02em;
   flex: none;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint) 18%, transparent);
+  box-shadow: inset 0 0 0 0.8px rgb(255 255 255 / 0.24), 0 1px 2px rgb(0 0 0 / 0.08);
 }
 .agent-mark.is-remote::after {
   content: '';
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  left: -2px;
+  top: -2px;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--paper-2);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.agent-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: max(8px, calc(var(--size) * 0.26));
+  height: max(8px, calc(var(--size) * 0.26));
+  border-radius: 50%;
+  background: #34c76b;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.agent-dot.is-busy {
+  background: #f59e0b;
+  animation: dot-pulse 1.4s ease-in-out infinite;
+}
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+:root[data-agent-icons='off'] .agent-mark.is-optional {
+  display: none;
 }
 
 .field {

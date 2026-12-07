@@ -6,6 +6,25 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+/** Model ids are passed to CLIs as arguments, so only plain id characters are kept. */
+function cleanModel(model) {
+  return String(model || '').trim().replace(/[^A-Za-z0-9._:\-[\]/]/g, '').replace(/^-+/, '').slice(0, 80);
+}
+
+function cleanEffort(effort) {
+  return ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : '';
+}
+
+/** Group collaboration modes (see group-router.mjs). */
+export const GROUP_MODES = ['directed', 'coordinator', 'handoff', 'roundtable', 'auto'];
+const clampRounds = (n, fallback = 2) => Math.max(1, Math.min(3, Number(n) || fallback));
+
+/** Latest visible message of a conversation, for list previews before its messages are loaded. */
+const PREVIEW_COLUMN = `(SELECT json_object('senderType', m.sender_type, 'senderName', m.sender_name, 'content', substr(m.content, 1, 160), 'createdAt', m.created_at)
+    FROM messages m
+    WHERE m.conversation_id = conversations.id AND m.sender_type != 'system' AND m.content != ''
+    ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS preview_json`;
+
 export class ChatStore {
   constructor(dbPath = ':memory:') {
     if (dbPath !== ':memory:') {
@@ -57,7 +76,11 @@ export class ChatStore {
     this._ensureColumn('conversations', 'workspace_json', 'TEXT');
     this._ensureColumn('conversations', 'permission_mode', "TEXT NOT NULL DEFAULT 'edits'");
     this._ensureColumn('conversations', 'sessions_json', "TEXT NOT NULL DEFAULT '{}'");
+    this._ensureColumn('conversations', 'model', "TEXT NOT NULL DEFAULT ''");
+    this._ensureColumn('conversations', 'effort', "TEXT NOT NULL DEFAULT ''");
     this._ensureColumn('messages', 'meta_json', 'TEXT');
+    // v3.1: roundtable rounds per group.
+    this._ensureColumn('conversations', 'rounds', 'INTEGER NOT NULL DEFAULT 2');
   }
 
   _ensureColumn(table, column, ddl) {
@@ -83,6 +106,10 @@ export class ChatStore {
       workspace: row.workspace_json ? JSON.parse(row.workspace_json) : null,
       permissionMode: row.permission_mode || 'edits',
       sessions: JSON.parse(row.sessions_json || '{}'),
+      model: row.model || '',
+      effort: row.effort || '',
+      rounds: clampRounds(row.rounds),
+      preview: row.preview_json ? JSON.parse(row.preview_json) : null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -107,12 +134,12 @@ export class ChatStore {
   }
 
   listConversations() {
-    const rows = this.db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all();
+    const rows = this.db.prepare(`SELECT *, ${PREVIEW_COLUMN} FROM conversations ORDER BY updated_at DESC`).all();
     return rows.map((r) => this._decodeConv(r));
   }
 
   getConversation(id) {
-    const row = this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
+    const row = this.db.prepare(`SELECT *, ${PREVIEW_COLUMN} FROM conversations WHERE id = ?`).get(id);
     return this._decodeConv(row);
   }
 
@@ -140,23 +167,23 @@ export class ChatStore {
     return this.getConversation(dmId);
   }
 
-  createGroup({ name, members, mode = 'directed', leadRef = null, maxAutoHops = 3 }) {
+  createGroup({ name, members, mode = 'directed', leadRef = null, maxAutoHops = 3, rounds = 2 }) {
     const cleanName = String(name || '').trim().slice(0, 64);
     if (!cleanName) throw new Error('Group name is required.');
     if (!Array.isArray(members) || members.length < 1) {
       throw new Error('Select at least 1 agent for a group.');
     }
-    const validMode = ['directed', 'coordinator', 'handoff'].includes(mode) ? mode : 'directed';
+    const validMode = GROUP_MODES.includes(mode) ? mode : 'directed';
     const safeHops = Math.max(1, Math.min(6, Number(maxAutoHops) || 3));
-    const effectiveLead = leadRef || members[0].ref;
+    const effectiveLead = members.some((m) => m.ref === leadRef) ? leadRef : members[0].ref;
     const id = `grp_${crypto.randomUUID().slice(0, 12)}`;
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at)
-         VALUES (?, 'group', ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at, rounds)
+         VALUES (?, 'group', ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       )
-      .run(id, cleanName, validMode, effectiveLead, safeHops, JSON.stringify(members), now, now);
+      .run(id, cleanName, validMode, effectiveLead, safeHops, JSON.stringify(members), now, now, clampRounds(rounds));
     return this.getConversation(id);
   }
 
@@ -164,7 +191,7 @@ export class ChatStore {
    * A task: one coding agent working in one workspace (T3 Code "thread" / Orca "workspace").
    * Unlike DMs there can be many tasks per agent, each with its own folder, session and permission mode.
    */
-  createTask({ name, member, workspace, permissionMode = 'edits' }) {
+  createTask({ name, member, workspace, permissionMode = 'edits', model = '', effort = '' }) {
     const cleanName = String(name || '').trim().slice(0, 64);
     if (!cleanName) throw new Error('Task name is required.');
     if (!member?.ref) throw new Error('Pick an agent for the task.');
@@ -173,10 +200,10 @@ export class ChatStore {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at, workspace_json, permission_mode)
-         VALUES (?, 'task', ?, 'directed', ?, 1, ?, 0, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at, workspace_json, permission_mode, model, effort)
+         VALUES (?, 'task', ?, 'directed', ?, 1, ?, 0, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, cleanName, member.ref, JSON.stringify([member]), now, now, JSON.stringify(workspace), permissionMode);
+      .run(id, cleanName, member.ref, JSON.stringify([member]), now, now, JSON.stringify(workspace), permissionMode, cleanModel(model), cleanEffort(effort));
     return this.getConversation(id);
   }
 
@@ -196,10 +223,10 @@ export class ChatStore {
     return this.getConversation(conversationId);
   }
 
-  updateConversation(id, { name, mode, leadRef, maxAutoHops, members, unread, permissionMode }) {
+  updateConversation(id, { name, mode, leadRef, maxAutoHops, members, unread, permissionMode, model, effort, rounds }) {
     const cur = this.getConversation(id);
     if (!cur) throw new Error('Conversation not found.');
-    const nextMode = mode && ['directed', 'coordinator', 'handoff'].includes(mode) ? mode : cur.mode;
+    const nextMode = mode && GROUP_MODES.includes(mode) ? mode : cur.mode;
     const nextHops = maxAutoHops !== undefined ? Math.max(1, Math.min(6, Number(maxAutoHops) || 3)) : cur.maxAutoHops;
     const nextMembers =
       Array.isArray(members) && members.length > 0
@@ -216,25 +243,47 @@ export class ChatStore {
             }))
         : cur.members;
     const safeMembers = nextMembers.length > 0 ? nextMembers : cur.members;
+    // The lead must stay a member; fall back to the first member when it was removed.
+    const wantedLead = leadRef !== undefined ? leadRef : cur.leadRef;
+    const nextLead = safeMembers.some((m) => m.ref === wantedLead) ? wantedLead : safeMembers[0]?.ref || null;
     const nextUnread = unread !== undefined ? (unread ? 1 : 0) : cur.unread ? 1 : 0;
     this.db
       .prepare(
         `UPDATE conversations
-         SET name = ?, mode = ?, lead_ref = ?, max_auto_hops = ?, members_json = ?, unread = ?, permission_mode = ?, updated_at = ?
+         SET name = ?, mode = ?, lead_ref = ?, max_auto_hops = ?, members_json = ?, unread = ?, permission_mode = ?, model = ?, effort = ?, rounds = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         name ? String(name).trim().slice(0, 64) : cur.name,
         nextMode,
-        leadRef !== undefined ? leadRef : cur.leadRef,
+        nextLead,
         nextHops,
         JSON.stringify(safeMembers),
         nextUnread,
         ['supervised', 'edits', 'full'].includes(permissionMode) ? permissionMode : cur.permissionMode,
+        model !== undefined ? cleanModel(model) : cur.model,
+        effort !== undefined ? cleanEffort(effort) : cur.effort,
+        rounds !== undefined ? clampRounds(rounds, cur.rounds) : cur.rounds,
         Date.now(),
         id,
       );
     return this.getConversation(id);
+  }
+
+  /**
+   * An agent profile was renamed: refresh its name / handle wherever it is a member (and its DM title).
+   * @returns {object[]} the conversations that changed
+   */
+  renameMember(ref, { name, handle }) {
+    const changed = [];
+    for (const conv of this.listConversations()) {
+      if (!conv.members.some((m) => m.ref === ref)) continue;
+      const members = conv.members.map((m) => (m.ref === ref ? { ...m, name, handle } : m));
+      const title = conv.kind === 'dm' ? String(name).slice(0, 64) : conv.name;
+      this.db.prepare('UPDATE conversations SET members_json = ?, name = ? WHERE id = ?').run(JSON.stringify(members), title, conv.id);
+      changed.push(this.getConversation(conv.id));
+    }
+    return changed;
   }
 
   /** Mark crash-left streaming/approval placeholders as interrupted on startup. */
@@ -264,14 +313,15 @@ export class ChatStore {
     status = 'done',
     hopCount = 0,
     approvalId = null,
+    meta = null,
   }) {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, sender_type, sender_ref, sender_name, reply_to_id, content, status, hop_count, approval_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, conversation_id, sender_type, sender_ref, sender_name, reply_to_id, content, status, hop_count, approval_id, created_at, meta_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, conversationId, senderType, senderRef, senderName, replyToId, content, status, hopCount, approvalId, now);
+      .run(id, conversationId, senderType, senderRef, senderName, replyToId, content, status, hopCount, approvalId, now, meta ? JSON.stringify(meta) : null);
     this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, conversationId);
     return this.getMessage(id);
   }

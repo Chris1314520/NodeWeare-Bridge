@@ -4,12 +4,10 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { FolderOpen, GitBranch } from 'lucide-react';
-import { nativeFolderPicker, useStore } from '../state/store';
+import { nativeFolderPicker, SESSION_PROVIDERS, useStore } from '../state/store';
 import { api } from '../lib/api';
 import type { FolderInfo, PermissionMode } from '../types';
 import { AgentMark, Button, Dialog, Field, Switch } from './primitives';
-
-const SESSION_PROVIDERS = new Set(['claude', 'codex']);
 
 export function PermissionPicker({ value, onChange }: { value: PermissionMode; onChange: (m: PermissionMode) => void }) {
   const { t } = useStore();
@@ -31,7 +29,7 @@ export function PermissionPicker({ value, onChange }: { value: PermissionMode; o
 }
 
 export function NewTaskDialog({ open, onClose, initialAgentRef }: { open: boolean; onClose: () => void; initialAgentRef?: string | null }) {
-  const { state, t, actions } = useStore();
+  const { state, t, actions, settings } = useStore();
   const agents = useMemo(
     () => state.localAgents.filter((a) => a.installed && SESSION_PROVIDERS.has(a.provider) && a.authStatus === 'ready'),
     [state.localAgents],
@@ -48,14 +46,25 @@ export function NewTaskDialog({ open, onClose, initialAgentRef }: { open: boolea
 
   useEffect(() => {
     if (!open) return;
-    setAgentRef(initialAgentRef && agents.some((a) => a.ref === initialAgentRef) ? initialAgentRef : agents[0]?.ref || '');
+    // Defaults come from Settings -> Agent defaults / Workspace.
+    const preferred = [initialAgentRef, settings['agents.defaultAgent']].find((ref) => ref && agents.some((a) => a.ref === ref));
+    setAgentRef(preferred || agents[0]?.ref || '');
     setCwd(state.recentFolders[0] || '');
-    setIsolate(false);
-    setMode('edits');
+    setIsolate(settings['workspace.isolateByDefault']);
+    setMode(settings['agents.defaultPermission']);
     setName('');
     setPrompt('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // A role brings its own folder and permission mode.
+  useEffect(() => {
+    if (!open) return;
+    const role = agents.find((a) => a.ref === agentRef)?.persona;
+    if (role?.folder) setCwd(role.folder);
+    if (role) setMode(role.permissionMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentRef, open]);
 
   // Validate the folder as the user types / picks it (debounced).
   useEffect(() => {
@@ -69,7 +78,9 @@ export function NewTaskDialog({ open, onClose, initialAgentRef }: { open: boolea
     return () => clearTimeout(timer);
   }, [cwd, open]);
   useEffect(() => {
-    if (!folder?.isGit || !folder.hasCommits) setIsolate(false);
+    if (folder && (!folder.isGit || !folder.hasCommits)) setIsolate(false);
+    else if (folder?.isGit && folder.hasCommits && open) setIsolate(settings['workspace.isolateByDefault']);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder]);
 
   const browse = async () => {
@@ -77,13 +88,15 @@ export function NewTaskDialog({ open, onClose, initialAgentRef }: { open: boolea
     if (picked) setCwd(picked);
   };
 
-  const taskName = name.trim() || prompt.trim().split('\n')[0].slice(0, 40) || t.untitledTask;
+  // Empty name + Settings -> auto title: the host titles the task from the first message.
+  const fromPrompt = prompt.trim().split('\n')[0].slice(0, 40) || t.untitledTask;
+  const taskName = name.trim() || (settings['agents.autoTitle'] ? '' : fromPrompt);
   const canCreate = Boolean(agentRef && folder?.exists && !busy);
 
   const create = async () => {
     if (!canCreate) return;
     setBusy(true);
-    const ok = await actions.createTask({ name: taskName, agentRef, cwd: folder!.path, isolate, permissionMode: mode, prompt });
+    const ok = await actions.createTask({ name: taskName || undefined, agentRef, cwd: folder!.path, isolate, permissionMode: mode, prompt });
     setBusy(false);
     if (ok) onClose();
   };
@@ -155,7 +168,7 @@ export function NewTaskDialog({ open, onClose, initialAgentRef }: { open: boolea
         <textarea className="input textarea" rows={3} placeholder={t.firstInstructionPh} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       </Field>
       <Field label={t.taskName}>
-        <input className="input" placeholder={taskName} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+        <input className="input" placeholder={fromPrompt} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
       </Field>
     </Dialog>
   );

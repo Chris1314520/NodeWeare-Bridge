@@ -25,6 +25,17 @@ export function getAccount() {
   return profile.account || null;
 }
 
+/**
+ * Who signs a commit made from the app when git itself has no name/email configured:
+ * the GitHub account (its no-reply address), else the local display name, else "NodeWeare".
+ */
+export function commitAuthor(account) {
+  if (account?.provider === 'github-cli' && account.login) {
+    return { name: account.name || account.login, email: `${account.login}@users.noreply.github.com` };
+  }
+  return { name: account?.name || 'NodeWeare', email: 'nodeweare@localhost' };
+}
+
 export async function signInWithGhCli() {
   const user = await execGhJson(['api', 'user']);
   const account = {

@@ -1,76 +1,26 @@
 /**
  * Multi-Agent DM & Group Collaboration Router (inspired by Grok Bot / OpenMausBot / Codync).
  *
- * Supports 3 explicit anti-token-burn group collaboration modes:
- * 1) `directed`    (@点名模式): Only @mentioned agents answer. Zero unwanted chatter.
- * 2) `coordinator` (组长拆单模式): Lead agent decomposes the user's goal, delegates via @member,
- *                                  router runs delegated members, and Lead synthesizes final output.
- * 3) `handoff`     (流水线接力模式): Agent A can pass the baton via @AgentB up to `maxAutoHops` (default 3)
- *                                  with strict self-loop & hop-cap protection.
+ * Group modes, all bounded so agents never chat on their own forever:
+ * 1) `directed`    (@点名): only @mentioned agents answer (or the agent whose message you quoted).
+ * 2) `coordinator` (组长拆单): the lead splits the goal, delegates via @member, then synthesizes.
+ * 3) `handoff`     (流水线接力): agent A passes the baton via @AgentB, at most `maxAutoHops` times.
+ * 4) `roundtable`  (轮流讨论): everyone speaks in turn for up to `rounds` (1–3) rounds; ends early when
+ *                             nobody has anything new to add.
+ * 5) `auto`        (自动选人): the lead picks the ONE member best suited to answer, and that member answers.
+ *
+ * Quoting a message (replyToId) gives every agent the quoted text as context.
  */
 import { classifyRisk } from '../risk.mjs';
 import { createDeltaCoalescer } from '../util/coalesce.mjs';
+import { parseMentions } from './mention.mjs';
+import { coordinatorPrompt, delegatePrompt, handoffPrompt, isPass, pickedPrompt, quoteBlock, roundtablePrompt } from './group-prompts.mjs';
+
+export { parseMentions };
 
 const DELTA_FLUSH_MS = 40;
 const ABORTED_RE = /aborted by user/i;
-
-export function parseMentions(text, members) {
-  if (!text || !Array.isArray(members) || members.length === 0) return [];
-  // Ignore fenced code blocks and inline code so decorators (@property) or snippets do not trigger handoffs.
-  const stripped = String(text).replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ');
-  if (/(^|\s)@all(\s|$|[,.:;!?，。：；！？])/i.test(stripped)) {
-    return [...members];
-  }
-
-  const lower = stripped.toLowerCase();
-  const matched = [];
-  const seen = new Set();
-  const tokenRe = /(^|[\s(（\[【，,。:：;；!！?？])@([a-zA-Z0-9\u4e00-\u9fa5._:-]+)/g;
-  let m;
-  while ((m = tokenRe.exec(lower)) !== null) {
-    const token = m[2].replace(/[.,:;!?]+$/, '');
-    if (!token) continue;
-    const hit = members.find((mem) => {
-      const handle = String(mem.handle || '').toLowerCase();
-      const name = String(mem.name || '').toLowerCase();
-      const refTail = String(mem.ref || '').split(':').pop().toLowerCase();
-      return handle === token || refTail === token || name === token;
-    });
-    if (hit && !seen.has(hit.ref)) {
-      seen.add(hit.ref);
-      matched.push(hit);
-    }
-  }
-  return matched;
-}
-
-function buildCoordinatorSystemPrompt(lead, teammates, phase = 'delegate') {
-  const roster = teammates
-    .map((m) => `- @${m.handle} (${m.name}, ${m.origin === 'remote' ? `Remote PC: ${m.hostName}` : 'Local PC'})`)
-    .join('\n');
-  if (phase === 'delegate') {
-    return [
-      `You are the TEAM COORDINATOR (@${lead.handle}) in a NodeWeare multi-agent group chat.`,
-      `Available teammates:\n${roster || '(none)'}`,
-      `If another teammate should handle part of the request, mention them explicitly with @handle and clear bounded instructions. Otherwise answer concisely yourself.`,
-    ].join('\n\n');
-  }
-  return `You are the TEAM COORDINATOR (@${lead.handle}). Teammates have reported back above. Synthesize a concise, actionable final summary for the human operator.`;
-}
-
-function buildHandoffSystemPrompt(agent, teammates, hopCount, maxAutoHops) {
-  const peers = teammates.map((m) => `@${m.handle}`).join(', ');
-  return [
-    `You are @${agent.handle} (${agent.name}) in a collaborative NodeWeare group (hop ${hopCount}/${maxAutoHops}).`,
-    peers ? `Other group members: ${peers}.` : '',
-    hopCount < maxAutoHops
-      ? `Only mention another member with @handle if you genuinely need to hand off the next step to them.`
-      : `You are on the final handoff hop (${maxAutoHops}). Deliver the complete result directly to the human without handing off further.`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-}
-
+const HISTORY_LIMIT = 30;
 
 export class GroupRouter {
   /**
@@ -79,8 +29,6 @@ export class GroupRouter {
    *   executeAgentTurn: (args: {
    *     agentRef: string,
    *     conversationId: string,
-   *     messages: Array<{role: string, name: string, content: string}>,
-   *     systemPrompt: string,
    *     conversation: object,
    *     messages: Array<{role: string, name: string, content: string}>,
    *     systemPrompt: string,
@@ -90,15 +38,17 @@ export class GroupRouter {
    *   }) => Promise<string | { text: string, sessionId?: string|null, usage?: object|null }>,
    *   requestApprovalGate?: (args: { conversationId: string, agentMember: object, prompt: string, risk: object }) => Promise<{ approved: boolean, note?: string, approvalId?: string }>,
    *   skipPromptGate?: (conv: object, member: object) => boolean,
+   *   pickResponder?: (args: { conv: object, lead: object, members: object[], message: object, signal: AbortSignal }) => Promise<{ ref: string, reason?: string, how?: string }>,
    *   onEvent?: (evt: object) => void
    * }} deps
    */
-  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, skipPromptGate = () => false, onEvent = () => {} }) {
+  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, skipPromptGate = () => false, pickResponder = null, onEvent = () => {} }) {
     this.chatStore = chatStore;
     this.executeAgentTurn = executeAgentTurn;
     this.requestApprovalGate = requestApprovalGate;
     // Agents whose every tool call passes the redline (Claude sessions) don't need the coarse prompt gate.
     this.skipPromptGate = skipPromptGate;
+    this.pickResponder = pickResponder;
     this.onEvent = onEvent;
     /** conversationId -> controller and completion of the run currently in flight */
     this.runs = new Map();
@@ -139,6 +89,12 @@ export class GroupRouter {
     return msg;
   }
 
+  _patch(messageId, patch) {
+    const updated = this.chatStore.updateMessage(messageId, patch);
+    if (updated) this._emit('message.updated', updated);
+    return updated;
+  }
+
   async handleUserMessage({ conversationId, content, senderName = 'You', replyToId = null }) {
     const conv = this.chatStore.getConversation(conversationId);
     if (!conv) throw new Error('Conversation not found.');
@@ -146,12 +102,16 @@ export class GroupRouter {
     if (!trimmed) throw new Error('Message cannot be empty.');
     if (this.runs.has(conversationId)) throw new Error('Agents are still replying in this conversation. Stop them first.');
 
+    // A quote must point at a message of this same conversation.
+    const quoted = replyToId ? this.chatStore.getMessage(String(replyToId)) : null;
+    const validQuote = quoted && quoted.conversationId === conversationId && quoted.senderType !== 'system' ? quoted : null;
+
     const humanMsg = this.chatStore.addMessage({
       conversationId,
       senderType: 'human',
       senderRef: 'human',
       senderName,
-      replyToId,
+      replyToId: validQuote?.id || null,
       content: trimmed,
       status: 'done',
     });
@@ -163,7 +123,7 @@ export class GroupRouter {
     this.runs.set(conversationId, { controller, done });
     this.onEvent({ type: 'conversation.busy', conversationId, busy: true });
     try {
-      const systemHint = await this._route(conv, humanMsg, controller.signal);
+      const systemHint = await this._route(conv, humanMsg, validQuote, controller.signal);
       return systemHint ? { humanMsg, systemHint } : { humanMsg };
     } finally {
       this.runs.delete(conversationId);
@@ -172,65 +132,59 @@ export class GroupRouter {
     }
   }
 
-  async _route(conv, humanMsg, signal) {
+  async _route(conv, humanMsg, quoted, signal) {
     const ctx = { conv, signal };
-
     if (conv.kind === 'dm' || conv.kind === 'task') {
       const target = conv.members[0];
-      if (target) await this._turn(ctx, { member: target, trigger: humanMsg, hopCount: 0, systemPrompt: '' });
+      if (target) await this._turn(ctx, { member: target, trigger: humanMsg });
       return null;
     }
+    // Replying to an agent's message addresses that agent (unless you @mention someone else).
+    const quotedMember = quoted?.senderType === 'agent' ? conv.members.find((m) => m.ref === quoted.senderRef) || null : null;
+    const lead = conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
+    switch (conv.mode) {
+      case 'coordinator':
+        return this._coordinator(ctx, humanMsg, lead);
+      case 'handoff':
+        return this._handoff(ctx, humanMsg, parseMentions(humanMsg.content, conv.members)[0] || quotedMember || lead);
+      case 'roundtable':
+        return this._roundtable(ctx, humanMsg, lead);
+      case 'auto':
+        return this._auto(ctx, humanMsg, lead, quotedMember);
+      default:
+        return this._directed(ctx, humanMsg, quotedMember);
+    }
+  }
 
-    if (conv.mode === 'directed') {
-      const targets = parseMentions(humanMsg.content, conv.members);
-      if (targets.length === 0) {
-        return this._system(
-          conv.id,
-          `当前为 @点名模式（防自动烧 Token）：请使用 ${conv.members.map((m) => `@${m.handle}`).join(' / ')} 指定要响应的 Agent，或在右上角切换为「组长拆单」模式。`,
-        );
-      }
-      // Independent @mentions run side by side.
-      await Promise.all(
-        targets.map((member) => this._turn(ctx, { member, trigger: humanMsg, hopCount: 0, systemPrompt: '' })),
+  async _directed(ctx, humanMsg, quotedMember) {
+    const { conv } = ctx;
+    const mentioned = parseMentions(humanMsg.content, conv.members);
+    const targets = mentioned.length ? mentioned : quotedMember ? [quotedMember] : [];
+    if (targets.length === 0) {
+      return this._system(
+        conv.id,
+        `当前为 @点名模式（防自动烧 Token）：请用 ${conv.members.map((m) => `@${m.handle}`).join(' / ')} 指定谁来回答，或引用某个 Agent 的消息；也可以在输入框下方把协作方式换成「自动选人」。`,
       );
-      return null;
     }
+    // Independent @mentions run side by side.
+    await Promise.all(targets.map((member) => this._turn(ctx, { member, trigger: humanMsg })));
+    return null;
+  }
 
-    if (conv.mode === 'coordinator') {
-      const lead = conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
-      const teammates = conv.members.filter((m) => m.ref !== lead.ref);
-      const leadMsg = await this._turn(ctx, {
-        member: lead,
-        trigger: humanMsg,
-        hopCount: 0,
-        systemPrompt: buildCoordinatorSystemPrompt(lead, teammates, 'delegate'),
-      });
-      const delegated = leadMsg?.status === 'done' ? parseMentions(leadMsg.content, teammates) : [];
-      if (delegated.length === 0 || signal.aborted) return null;
+  async _coordinator(ctx, humanMsg, lead) {
+    const { conv, signal } = ctx;
+    const teammates = conv.members.filter((m) => m.ref !== lead.ref);
+    const leadMsg = await this._turn(ctx, { member: lead, trigger: humanMsg, systemPrompt: coordinatorPrompt(lead, teammates, 'delegate') });
+    const delegated = leadMsg?.status === 'done' ? parseMentions(leadMsg.content, teammates) : [];
+    if (delegated.length === 0 || signal.aborted) return null;
+    await Promise.all(delegated.map((sub) => this._turn(ctx, { member: sub, trigger: leadMsg, hopCount: 1, systemPrompt: delegatePrompt(lead) })));
+    if (signal.aborted) return null;
+    await this._turn(ctx, { member: lead, trigger: leadMsg, hopCount: 2, systemPrompt: coordinatorPrompt(lead, teammates, 'synthesize') });
+    return null;
+  }
 
-      await Promise.all(
-        delegated.map((sub) =>
-          this._turn(ctx, {
-            member: sub,
-            trigger: leadMsg,
-            hopCount: 1,
-            systemPrompt: `You were delegated a bounded subtask by team coordinator @${lead.handle}. Reply concisely with your result.`,
-          }),
-        ),
-      );
-      if (signal.aborted) return null;
-      await this._turn(ctx, {
-        member: lead,
-        trigger: leadMsg,
-        hopCount: 2,
-        systemPrompt: buildCoordinatorSystemPrompt(lead, teammates, 'synthesize'),
-      });
-      return null;
-    }
-
-    // `handoff`: pipeline baton pass bounded by maxAutoHops
-    const first =
-      parseMentions(humanMsg.content, conv.members)[0] || conv.members.find((m) => m.ref === conv.leadRef) || conv.members[0];
+  async _handoff(ctx, humanMsg, first) {
+    const { conv, signal } = ctx;
     let current = first;
     let trigger = humanMsg;
     let hop = 0;
@@ -240,7 +194,7 @@ export class GroupRouter {
         member: current,
         trigger,
         hopCount: hop,
-        systemPrompt: buildHandoffSystemPrompt(current, teammates, hop + 1, conv.maxAutoHops),
+        systemPrompt: handoffPrompt(current, teammates, hop + 1, conv.maxAutoHops),
       });
       if (!reply || reply.status !== 'done') break;
       const next = parseMentions(reply.content, teammates)[0];
@@ -256,8 +210,72 @@ export class GroupRouter {
     return null;
   }
 
+  /** Everyone speaks in turn (lead first); from round 2 a member may PASS; all passing ends the discussion. */
+  async _roundtable(ctx, humanMsg, lead) {
+    const { conv, signal } = ctx;
+    const order = [lead, ...conv.members.filter((m) => m.ref !== lead.ref)];
+    const rounds = Math.max(1, Math.min(3, Number(conv.rounds) || 2));
+    for (let round = 1; round <= rounds && !signal.aborted; round += 1) {
+      let spoke = 0;
+      for (const member of order) {
+        if (signal.aborted) break;
+        const teammates = order.filter((m) => m.ref !== member.ref);
+        const reply = await this._turn(ctx, {
+          member,
+          trigger: humanMsg,
+          systemPrompt: roundtablePrompt(member, teammates, round, rounds),
+          meta: { round },
+        });
+        if (reply?.status !== 'done') continue;
+        if (round > 1 && isPass(reply.content)) {
+          this._patch(reply.id, { content: '', meta: { ...(reply.meta || {}), passed: true } });
+          continue;
+        }
+        spoke += 1;
+      }
+      if (signal.aborted || spoke > 0) continue;
+      if (round > 1) this._system(conv.id, '大家都没有新的补充，讨论结束。');
+      break;
+    }
+    return null;
+  }
+
+  /** The lead picks who answers; an @mention or a quoted agent skips the pick. */
+  async _auto(ctx, humanMsg, lead, quotedMember) {
+    const { conv, signal } = ctx;
+    const mentioned = parseMentions(humanMsg.content, conv.members);
+    if (mentioned.length || quotedMember) {
+      const targets = mentioned.length ? mentioned : [quotedMember];
+      await Promise.all(targets.map((member) => this._turn(ctx, { member, trigger: humanMsg })));
+      return null;
+    }
+    let pick = { ref: lead.ref, reason: '', how: 'fallback' };
+    if (this.pickResponder && conv.members.length > 1) {
+      const note = this._system(conv.id, `@${lead.handle} 正在判断谁最合适…`);
+      try {
+        pick = (await this.pickResponder({ conv, lead, members: conv.members, message: humanMsg, signal })) || pick;
+      } catch {
+        if (signal.aborted) {
+          this._patch(note.id, { content: '已停止。' });
+          return null;
+        }
+      }
+      const member = conv.members.find((m) => m.ref === pick.ref) || lead;
+      const why = pick.how === 'keywords' ? '（按角色关键词匹配）' : pick.how === 'fallback' ? '（没判断出来，组长自己答）' : pick.reason ? `：${pick.reason}` : '';
+      this._patch(note.id, {
+        content: member.ref === lead.ref ? `@${lead.handle} 自己来回答${why}` : `@${lead.handle} 请 @${member.handle} 来回答${why}`,
+        meta: { pick: { ref: member.ref, by: lead.ref, how: pick.how || 'lead' } },
+      });
+      if (signal.aborted) return null;
+      await this._turn(ctx, { member, trigger: humanMsg, systemPrompt: pickedPrompt(member, lead, pick.reason) });
+      return null;
+    }
+    await this._turn(ctx, { member: lead, trigger: humanMsg });
+    return null;
+  }
+
   /** One agent reply: redline gate (if needed) -> placeholder -> streamed content. */
-  async _turn({ conv, signal }, { member, trigger, hopCount, systemPrompt }) {
+  async _turn({ conv, signal }, { member, trigger, hopCount = 0, systemPrompt = '', meta = null }) {
     if (signal.aborted) return null;
     const risk = classifyRisk({ command: trigger.content, action: trigger.content });
     const gated =
@@ -272,50 +290,47 @@ export class GroupRouter {
       content: gated ? `检测到 ${risk.level} 风险指令，等待人工红线审批…` : '',
       status: gated ? 'awaiting_approval' : 'streaming',
       hopCount,
+      meta,
     });
     this._emit('message.created', placeholder);
 
     if (gated) {
       const decision = await this.requestApprovalGate({ conversationId: conv.id, agentMember: member, prompt: trigger.content, risk, signal });
-      if (signal.aborted) {
-        const stopped = this.chatStore.updateMessage(placeholder.id, { content: '', status: 'stopped', approvalId: decision.approvalId || null });
-        this._emit('message.updated', stopped);
-        return stopped;
-      }
+      if (signal.aborted) return this._patch(placeholder.id, { content: '', status: 'stopped', approvalId: decision.approvalId || null });
       if (!decision.approved) {
-        const blocked = this.chatStore.updateMessage(placeholder.id, {
+        return this._patch(placeholder.id, {
           content: `已按人工红线审批拦截${decision.note ? `（${decision.note}）` : ''}。`,
           status: 'blocked',
           approvalId: decision.approvalId || null,
         });
-        this._emit('message.updated', blocked);
-        return blocked;
       }
-      const resumed = this.chatStore.updateMessage(placeholder.id, {
-        content: '',
-        status: 'streaming',
-        approvalId: decision.approvalId || null,
-      });
-      this._emit('message.updated', resumed);
+      this._patch(placeholder.id, { content: '', status: 'streaming', approvalId: decision.approvalId || null });
     }
-    return this._stream({ conv, member, messageId: placeholder.id, systemPrompt, signal });
+    return this._stream({ conv, member, messageId: placeholder.id, systemPrompt, signal, baseMeta: meta });
   }
 
-  async _stream({ conv, member, messageId, systemPrompt, signal }) {
-    const history = this.chatStore
-      .listMessages(conv.id, 30)
-      .filter(
-        (m) =>
-          m.id !== messageId &&
-          m.senderType !== 'system' &&
-          (m.status === 'done' || m.status === 'stopped') &&
-          m.content,
-      )
-      .map((m) => ({
-        role: m.senderType === 'human' ? 'user' : m.senderRef === member.ref ? 'assistant' : 'user',
-        name: m.senderName,
-        content: m.content,
-      }));
+  /** Transcript as the agent sees it: its own replies as assistant turns, everyone else as named user turns. */
+  _history(conv, member, excludeId) {
+    const recent = this.chatStore.listMessages(conv.id, HISTORY_LIMIT);
+    const byId = new Map(recent.map((m) => [m.id, m]));
+    return recent
+      .filter((m) => m.id !== excludeId && m.senderType !== 'system' && (m.status === 'done' || m.status === 'stopped') && m.content)
+      .map((m) => {
+        let content = m.content;
+        if (m.senderType === 'human' && m.replyToId) {
+          const quoted = byId.get(m.replyToId) || this.chatStore.getMessage(m.replyToId);
+          if (quoted?.content) content = `${quoteBlock(quoted)}\n\n${content}`;
+        }
+        return {
+          role: m.senderType === 'human' ? 'user' : m.senderRef === member.ref ? 'assistant' : 'user',
+          name: m.senderName,
+          content,
+        };
+      });
+  }
+
+  async _stream({ conv, member, messageId, systemPrompt, signal, baseMeta = null }) {
+    const history = this._history(conv, member, messageId);
 
     let acc = '';
     const deltas = createDeltaCoalescer((delta) => {
@@ -331,15 +346,14 @@ export class GroupRouter {
       if (idx === -1) tools.push(next);
       else tools[idx] = next;
       if (tools.length > 200) tools.shift();
-      this.chatStore.updateMessage(messageId, { meta: { tools } });
+      this.chatStore.updateMessage(messageId, { meta: { ...(baseMeta || {}), tools } });
       this.onEvent({ type: 'message.tool', messageId, conversationId: conv.id, tool: next });
     };
 
     const finish = (patch) => {
       deltas.flush();
-      const updated = this.chatStore.updateMessage(messageId, { ...patch, ...(tools.length || patch.meta ? { meta: { ...(patch.meta || {}), tools } } : {}) });
-      this._emit('message.updated', updated);
-      return updated;
+      const meta = { ...(baseMeta || {}), ...(patch.meta || {}), ...(tools.length ? { tools } : {}) };
+      return this._patch(messageId, { ...patch, meta: Object.keys(meta).length ? meta : null });
     };
 
     try {

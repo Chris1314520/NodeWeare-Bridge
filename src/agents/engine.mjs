@@ -43,7 +43,8 @@ export function sessionPrompt(messages, { resumed, systemPrompt = '' } = {}) {
  * @param {{
  *   agent: object, messages: Array, systemPrompt?: string, signal?: AbortSignal,
  *   onDelta?: Function, onTool?: Function, onSession?: Function, authorize?: Function,
- *   workspace?: { cwd: string, mode?: string, resumeId?: string|null, readOnly?: boolean } | null,
+ *   workspace?: { cwd: string, mode?: string, resumeId?: string|null, readOnly?: boolean,
+ *                 model?: string, effort?: string, fallbackModel?: string } | null,
  * }} args
  * @returns {Promise<{ text: string, sessionId?: string|null, usage?: object|null }>}
  */
@@ -60,9 +61,11 @@ export async function runAgentTurn({ agent, messages, systemPrompt = '', signal,
       onDelta,
       onTool,
       onSession,
+      model: workspace.model || '',
+      effort: workspace.effort || '',
     };
     if (agent.provider === 'claude') {
-      return runClaudeSession({ ...common, prompt: sessionPrompt(messages, { resumed }), systemPrompt, authorize });
+      return runClaudeSession({ ...common, prompt: sessionPrompt(messages, { resumed }), systemPrompt, authorize, fallbackModel: workspace.fallbackModel || '' });
     }
     return runCodexSession({ ...common, prompt: sessionPrompt(messages, { resumed, systemPrompt }) });
   }
