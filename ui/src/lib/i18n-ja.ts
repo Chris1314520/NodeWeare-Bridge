@@ -50,7 +50,7 @@ export const ja: BaseDict = {
   homeTitle: 'ワークスペース',
   homeLead: 'コーディングタスクを始めるか、任意の Agent と会話しましょう。リモート端末は、明示的に共有したフォルダを読み取り専用で使えるだけです。',
   stepPhone: 'iPhone / iPad と接続',
-  stepPhoneHint: 'NodeWeare iOS アプリで QR を読み取ると、共有 Agent・チャット・承認履歴を確認できます。重要な操作の承認はPCで行います。',
+  stepPhoneHint: 'NodeWeare iOS アプリで QR を読み取ると、PC の Agent の作業をリアルタイムで見て、必要なら停止できます。承認は PC で行います。',
   stepAgent: 'Agent を選んで始める',
   stepRemote: '別のPCを追加',
   stepRemoteHint: '別のPCの設定からペアリングリンクをコピーして、ここに貼り付けてください。',

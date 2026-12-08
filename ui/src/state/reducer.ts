@@ -147,6 +147,16 @@ function applyEvent(state: State, evt: any): State {
       next[idx] = { ...msg, meta: { ...(msg.meta || {}), tools } };
       return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
     }
+    case 'message.progress': {
+      // To-dos, sub-agents, compactions and quota of a reply still streaming (meta beside its text).
+      const list = state.messages[evt.conversationId];
+      if (!list) return state;
+      const idx = list.findIndex((m) => m.id === evt.messageId);
+      if (idx === -1) return state;
+      const next = list.slice();
+      next[idx] = { ...list[idx], meta: { ...(list[idx].meta || {}), ...(evt.progress || {}) } };
+      return { ...state, messages: { ...state.messages, [evt.conversationId]: next } };
+    }
     case 'settings.updated':
       return evt.settings ? { ...state, settings: evt.settings } : state;
     case 'turns.updated':

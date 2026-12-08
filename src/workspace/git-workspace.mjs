@@ -15,14 +15,17 @@ import { isInside } from '../agents/policy.mjs';
 const GIT_TIMEOUT_MS = 20_000;
 const MAX_DIFF_BYTES = 200_000;
 
-function git(args, cwd, { timeout = GIT_TIMEOUT_MS } = {}) {
+/** Runs git in `cwd`; `env` adds variables (e.g. a private GIT_INDEX_FILE for snapshots). */
+export function runGit(args, cwd, { timeout = GIT_TIMEOUT_MS, env = null } = {}) {
   return new Promise((resolveGit, rejectGit) => {
-    execFile('git', args, { cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const options = { cwd, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
+    execFile('git', args, options, (err, stdout, stderr) => {
       if (err) return rejectGit(new Error((stderr || err.message).trim().split('\n').slice(-2).join(' ')));
       resolveGit(stdout);
     });
   });
 }
+const git = runGit;
 
 /** What is this folder? Used to validate a chosen workspace and offer isolation. */
 export async function inspectFolder(dir) {

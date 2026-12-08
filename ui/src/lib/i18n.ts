@@ -48,7 +48,7 @@ const zh = {
   homeTitle: '工作台',
   homeLead: '开始一个编码任务，或和任意 Agent 聊天。远程设备只能只读使用你明确共享的文件夹。',
   stepPhone: '连接 iPhone / iPad',
-  stepPhoneHint: '在 NodeWeare iOS 客户端扫码配对，查看共享 Agent、聊天和审批记录。敏感操作的批准仍需在电脑进行。',
+  stepPhoneHint: '在 NodeWeare iOS 客户端扫码配对，实时看电脑上的 Agent 干活、需要时让它停下，也能查看审批记录。批准仍需在电脑上进行。',
   stepAgent: '选一个 Agent 开始',
   stepRemote: '拉入另一台电脑',
   stepRemoteHint: '在另一台电脑的设置里复制配对链接，粘贴到这里。',
@@ -242,7 +242,7 @@ const en: BaseDict = {
   homeTitle: 'Workspace',
   homeLead: 'Start a coding task, or chat with any agent. Remote devices only get read-only access to folders you explicitly share.',
   stepPhone: 'Connect iPhone / iPad',
-  stepPhoneHint: 'Scan with NodeWeare for iOS to view shared agents, chat and review approvals. Sensitive approvals stay on the desktop.',
+  stepPhoneHint: 'Scan with NodeWeare for iOS to watch the agents on this computer work live, stop them if needed, and review approvals. Approvals stay on the desktop.',
   stepAgent: 'Pick an agent to start',
   stepRemote: 'Pull in another computer',
   stepRemoteHint: 'Copy the pairing link from the other computer’s Settings and paste it here.',
@@ -387,13 +387,16 @@ const en: BaseDict = {
 import { ja } from './i18n-ja';
 import { v3Strings, type V3Key } from './i18n-v3';
 import { v31Strings, type V31Key } from './i18n-v31';
+import { v4Strings, type V4Key } from './i18n-v4';
+import { v41Strings, type V41Key } from './i18n-v41';
+import { v42Strings, type V42Key } from './i18n-v42';
 
-export type Dict = BaseDict & Record<V3Key, string> & Record<V31Key, string>;
+export type Dict = BaseDict & Record<V3Key, string> & Record<V31Key, string> & Record<V4Key, string> & Record<V41Key, string> & Record<V42Key, string>;
 
 export const dictionaries: Record<'zh' | 'en' | 'ja', Dict> = {
-  zh: { ...zh, ...v3Strings(0), ...v31Strings(0) },
-  en: { ...en, ...v3Strings(1), ...v31Strings(1) },
-  ja: { ...ja, ...v3Strings(2), ...v31Strings(2) },
+  zh: { ...zh, ...v3Strings(0), ...v31Strings(0), ...v4Strings(0), ...v41Strings(0), ...v42Strings(0) },
+  en: { ...en, ...v3Strings(1), ...v31Strings(1), ...v4Strings(1), ...v41Strings(1), ...v42Strings(1) },
+  ja: { ...ja, ...v3Strings(2), ...v31Strings(2), ...v4Strings(2), ...v41Strings(2), ...v42Strings(2) },
 };
 export type Lang = 'zh' | 'en' | 'ja';
 

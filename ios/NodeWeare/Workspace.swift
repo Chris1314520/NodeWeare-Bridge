@@ -23,14 +23,6 @@ struct ActivityItem: Codable, Identifiable {
     var decisionNote: String?
 }
 
-struct ChatLine: Identifiable {
-    let id = UUID()
-    let isUser: Bool
-    var text: String
-    var status: String
-    let date = Date()
-}
-
 @MainActor
 final class Workspace: ObservableObject {
     enum Connection: String {
@@ -50,8 +42,11 @@ final class Workspace: ObservableObject {
     @Published private(set) var connection: Connection = .idle
     @Published private(set) var agents: [SharedAgent] = []
     @Published private(set) var activity: [ActivityItem] = []
-    @Published private(set) var threads: [String: [ChatLine]] = [:]
-    @Published private(set) var activeTurns: [String: String] = [:] // agent -> turn
+    /// Live view (v4.2): conversations on the computer, and the messages of the one being watched.
+    @Published private(set) var live: [LiveConversation] = []
+    @Published private(set) var liveMessages: [String: [LiveMessage]] = [:]
+    @Published private(set) var liveDisabled = false
+    @Published private(set) var liveLoaded = false
     @Published private(set) var awayMode = false
     @Published private(set) var lastSync: Date?
     @Published private(set) var hostName = ""
@@ -69,7 +64,12 @@ final class Workspace: ObservableObject {
     private var generation = UUID()
     private var seen = Set<String>()
     private var seenOrder: [String] = []
-    private var roomThreads: [String: [String: [ChatLine]]] = [:]
+    private var liveListRequest = ""
+    private var liveListBuffer: [LiveConversation] = []
+    private var liveThreadRequests: [String: String] = [:]
+    private var liveThreadBuffer: [String: [LiveMessage]] = [:]
+    private var watching: String?
+    private var watchTask: Task<Void, Never>?
     private var lastHostResponse: Date?
     private var lastTransportPong: Date?
     private var startedAt = Date()
@@ -105,18 +105,16 @@ final class Workspace: ObservableObject {
         if selected?.id == pairing.id {
             closeTransport()
             selected = nil; cipher = nil; connection = .idle
-            agents = []; activity = []; threads = [:]; hostName = ""; lastSync = nil; awayMode = false
+            agents = []; activity = []; resetLive(); hostName = ""; lastSync = nil; awayMode = false
             if let first = next.first { select(first) }
         }
-        roomThreads.removeValue(forKey: pairing.id)
     }
 
     func select(_ pairing: Pairing) {
         closeTransport()
-        if let old = selected { roomThreads[old.id] = threads }
         selected = pairing
         agents = []; activity = []; hostName = ""; lastSync = nil; awayMode = false
-        threads = roomThreads[pairing.id] ?? [:]
+        resetLive()
         attempts = 0
         do { cipher = try RoomCipher(pairing); if foreground { connect() } }
         catch { self.error = "配对密钥无法读取。"; connection = .offline }
@@ -141,12 +139,7 @@ final class Workspace: ObservableObject {
         receiveLoop = nil; heartbeat = nil; retry = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         transport?.invalidateAndCancel(); transport = nil
-        for agent in activeTurns.keys {
-            if let index = threads[agent]?.lastIndex(where: { $0.status == "streaming" || $0.status == "stopping" }) {
-                threads[agent]?[index].status = "interrupted"
-            }
-        }
-        activeTurns = [:]; lastHostResponse = nil; lastTransportPong = nil
+        lastHostResponse = nil; lastTransportPong = nil
     }
 
     private func connect() {
@@ -251,64 +244,111 @@ final class Workspace: ObservableObject {
         action(["kind": "approval.decision", "taskId": item.id, "state": "rejected", "decisionNote": "Rejected on iOS"])
     }
 
-    func chat(_ text: String, with agent: SharedAgent) -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard connection == .online, agents.contains(where: { $0.id == agent.id }),
-              activeTurns[agent.id] == nil, !text.isEmpty, text.utf8.count <= 8000 else { return false }
-        var history: [[String: String]] = []
-        var byteBudget = 24_000 - text.utf8.count
-        for line in (threads[agent.id] ?? []).suffix(12).reversed() where line.status == "done" {
-            guard line.text.utf8.count <= byteBudget else { break }
-            byteBudget -= line.text.utf8.count
-            history.insert(["role": line.isUser ? "user" : "assistant", "content": line.text], at: 0)
-        }
-        history.append(["role": "user", "content": text])
-        let turn = UUID().uuidString.lowercased()
-        activeTurns[agent.id] = turn
-        var list = threads[agent.id] ?? []
-        list.append(ChatLine(isUser: true, text: text, status: "done"))
-        list.append(ChatLine(isUser: false, text: "", status: "streaming"))
-        threads[agent.id] = Array(list.suffix(60))
-        let token = generation
-        Task {
-            do { try await send(["kind": "chat.turn.request", "turnId": turn, "agentId": agent.id, "messages": history], token: token) }
-            catch let err as RoomError where err == .tooLarge {
-                if generation == token {
-                    updateTurn(turn, status: "error", text: err.localizedDescription)
-                    self.error = err.localizedDescription
-                }
-            }
-            catch {
-                if generation == token {
-                    updateTurn(turn, status: "interrupted", text: "发送未确认，请检查连接。")
-                    self.error = "消息可能未送达；不会自动重发。"
-                }
+    // MARK: Live view — watch agent work on the computer (never sends work, never approves)
+
+    private func resetLive() {
+        live = []; liveMessages = [:]; liveDisabled = false; liveLoaded = false
+        liveListBuffer = []; liveThreadBuffer = [:]; liveThreadRequests = [:]; liveListRequest = ""
+    }
+
+    /// Asks the computer for its conversation list (also re-sent after every reconnect).
+    func refreshLive() {
+        guard connection == .online else { return }
+        liveListRequest = UUID().uuidString.lowercased()
+        liveListBuffer = []
+        action(["kind": "live.request", "requestId": liveListRequest])
+    }
+
+    /// Starts watching one conversation: its recent messages now, then live updates while open.
+    func openLive(_ id: String) {
+        watching = id
+        sendLiveOpen(id, withThread: true)
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(45))
+                guard let self, !Task.isCancelled, self.watching == id else { return }
+                self.sendLiveOpen(id, withThread: false)
             }
         }
-        return true
     }
 
-    func stop(_ agent: SharedAgent) {
-        guard let turn = activeTurns[agent.id], connection == .online else { return }
-        updateTurn(turn, status: "stopping")
-        action(["kind": "chat.turn.cancel", "turnId": turn])
+    func closeLive(_ id: String) {
+        guard watching == id else { return }
+        watching = nil
+        watchTask?.cancel(); watchTask = nil
+        action(["kind": "live.close", "conversationId": id])
     }
 
-    func clearThread(_ agent: SharedAgent) {
-        if activeTurns[agent.id] == nil { threads.removeValue(forKey: agent.id) }
+    /// Stops the agents in that conversation, like Esc on the desktop.
+    func stopLive(_ id: String) {
+        action(["kind": "live.stop", "conversationId": id])
     }
 
-    private func updateTurn(_ turn: String, status: String? = nil, text: String? = nil, delta: String? = nil) {
-        guard let agent = activeTurns.first(where: { $0.value == turn })?.key,
-              let index = threads[agent]?.lastIndex(where: { !$0.isUser }) else { return }
-        if let delta, let existing = threads[agent]?[index].text {
-            threads[agent]?[index].text = String((existing + delta).prefix(32_000))
+    private func sendLiveOpen(_ id: String, withThread: Bool) {
+        guard connection == .online else { return }
+        var body: [String: Any] = ["kind": "live.open", "conversationId": id]
+        if withThread {
+            let request = UUID().uuidString.lowercased()
+            liveThreadRequests[id] = request
+            liveThreadBuffer[id] = []
+            body["requestId"] = request
         }
-        if let text { threads[agent]?[index].text = String(text.prefix(32_000)) }
-        if let status {
-            threads[agent]?[index].status = status
-            if !["streaming", "stopping"].contains(status) { activeTurns.removeValue(forKey: agent) }
+        action(body)
+    }
+
+    private func receiveLive(_ kind: String, _ payload: [String: Any]) {
+        switch kind {
+        case "live.list":
+            let request = payload["requestId"] as? String
+            if let request, request != liveListRequest { return }
+            if payload["disabled"] as? Bool == true {
+                liveDisabled = true; live = []; liveLoaded = true; return
+            }
+            liveDisabled = false
+            if (payload["part"] as? Int ?? 0) == 0 { liveListBuffer = [] }
+            let rows = decode(payload["conversations"], as: [LiveConversation].self) ?? []
+            liveListBuffer.append(contentsOf: rows)
+            if payload["done"] as? Bool != false {
+                live = Array(liveListBuffer.prefix(60))
+                liveLoaded = true
+            }
+        case "live.thread":
+            guard let id = payload["conversationId"] as? String,
+                  let request = payload["requestId"] as? String, request == liveThreadRequests[id] else { return }
+            if payload["disabled"] as? Bool == true { liveDisabled = true; return }
+            if (payload["part"] as? Int ?? 0) == 0 { liveThreadBuffer[id] = [] }
+            let rows = decode(payload["messages"], as: [LiveMessage].self) ?? []
+            liveThreadBuffer[id, default: []].append(contentsOf: rows)
+            if let row = decode(payload["conversation"], as: LiveConversation.self) { upsertLive(row) }
+            if payload["done"] as? Bool != false {
+                liveMessages[id] = liveThreadBuffer[id] ?? []
+                liveThreadBuffer[id] = nil
+            }
+        case "live.message":
+            guard let id = payload["conversationId"] as? String,
+                  let message = decode(payload["message"], as: LiveMessage.self) else { return }
+            var list = liveMessages[id] ?? []
+            if let index = list.firstIndex(where: { $0.id == message.id }) { list[index] = message }
+            else { list.append(message) }
+            liveMessages[id] = Array(list.suffix(80))
+            if message.isStreaming, let index = live.firstIndex(where: { $0.id == id }) { live[index].busy = true }
+        case "live.removed":
+            guard let id = payload["conversationId"] as? String else { return }
+            live.removeAll { $0.id == id }
+            liveMessages[id] = nil
+        case "live.ack":
+            // A stop went through: reload the list and the watched conversation's final state.
+            refreshLive()
+            if let id = watching { sendLiveOpen(id, withThread: true) }
+        default:
+            return
         }
+    }
+
+    private func upsertLive(_ row: LiveConversation) {
+        if let index = live.firstIndex(where: { $0.id == row.id }) { live[index] = row }
+        else { live.insert(row, at: 0) }
     }
 
     private func decode<T: Decodable>(_ value: Any?, as: T.Type) -> T? {
@@ -361,21 +401,9 @@ final class Workspace: ObservableObject {
             }
         case "away.mode":
             awayMode = payload["enabled"] as? Bool ?? awayMode
-        case "chat.turn.delta":
-            if let turn = payload["turnId"] as? String { updateTurn(turn, delta: payload["delta"] as? String) }
-        case "chat.turn.done":
-            if let turn = payload["turnId"] as? String {
-                let ok = payload["ok"] as? Bool ?? false
-                let reason = payload["error"] as? String ?? "回复失败"
-                let stopped = !ok && reason.localizedCaseInsensitiveContains("aborted")
-                let existingHasText: Bool = {
-                    guard let agent = activeTurns.first(where: { $0.value == turn })?.key,
-                          let last = threads[agent]?.last(where: { !$0.isUser }) else { return false }
-                    return !last.text.isEmpty
-                }()
-                updateTurn(turn, status: ok ? "done" : (stopped ? "stopped" : "error"),
-                           text: ok ? payload["content"] as? String : (stopped && existingHasText ? nil : reason))
-            }
+        case "live.list", "live.thread", "live.message", "live.removed", "live.ack":
+            receiveLive(kind, payload)
+            return
         default: return
         }
         // Only an encrypted echo of this client's current request proves a response is not old replay.
@@ -385,6 +413,9 @@ final class Workspace: ObservableObject {
         if catalogConfirmed && snapshotConfirmed {
             lastHostResponse = Date(); lastSync = Date(); connection = .online; attempts = 0
             catalogConfirmed = false; snapshotConfirmed = false
+            // Fresh connection: reload what the agents are doing, and keep watching the open conversation.
+            refreshLive()
+            if let id = watching { sendLiveOpen(id, withThread: true) }
         }
     }
 

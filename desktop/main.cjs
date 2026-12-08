@@ -4,13 +4,34 @@
  */
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerSaveBlocker, shell, session } = require('electron');
 const path = require('node:path');
-const { mkdirSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 
 let mainWindow = null;
 let hostInstance = null;
 let closing = false;
-const lanMode = process.argv.includes('--lan');
+// "Let the phone connect" is remembered (network.json in the data dir), so it survives a normal restart.
+function networkFile() {
+  const base = process.env.NWB_DATA_DIR ? path.resolve(process.env.NWB_DATA_DIR) : path.join(os.homedir(), '.nodeweare-bridge');
+  return path.join(base, 'network.json');
+}
+function savedLan() {
+  try {
+    return JSON.parse(readFileSync(networkFile(), 'utf8')).lan === true;
+  } catch {
+    return false;
+  }
+}
+function saveLan(on) {
+  try {
+    mkdirSync(path.dirname(networkFile()), { recursive: true });
+    writeFileSync(networkFile(), JSON.stringify({ lan: Boolean(on) }));
+  } catch {
+    // the menu choice still applies to this launch
+  }
+}
+const lanMode = process.argv.includes('--lan') || (!process.argv.includes('--local') && savedLan());
 // Started by 测试/打开测试窗口.cmd: separate data dir and port, labelled window.
 const testMode = process.env.NWB_TEST === '1';
 if (process.env.NWB_DATA_DIR) {
@@ -22,7 +43,7 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 
 async function changeNetworkMode(nextLan) {
-  if (nextLan === lanMode) return;
+  if (nextLan === lanMode) return true;
   const result = await dialog.showMessageBox(mainWindow, {
     type: 'warning',
     title: 'NodeWeare · 连接范围',
@@ -31,9 +52,10 @@ async function changeNetworkMode(nextLan) {
     buttons: ['取消', '保存并重启'],
     defaultId: 0, cancelId: 0,
   });
-  if (result.response !== 1) return;
-  const args = process.argv.slice(1).filter((arg) => arg !== '--lan' && arg !== '--tunnel');
-  if (nextLan) args.push('--lan');
+  if (result.response !== 1) return false;
+  saveLan(nextLan);
+  const args = process.argv.slice(1).filter((arg) => arg !== '--lan' && arg !== '--tunnel' && arg !== '--local');
+  args.push(nextLan ? '--lan' : '--local');
   if (hostInstance && !closing) {
     closing = true;
     const host = hostInstance;
@@ -130,6 +152,17 @@ async function createWindow() {
     if (!mainWindow || event.sender !== mainWindow.webContents) return null;
     const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
     return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+  });
+  // Devices -> "let the phone connect": same confirm-and-restart as the menu's network switch.
+  ipcMain.removeHandler('nodeweare:set-lan');
+  ipcMain.handle('nodeweare:set-lan', async (event, on) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+    return changeNetworkMode(on === true);
+  });
+  ipcMain.removeHandler('nodeweare:network');
+  ipcMain.handle('nodeweare:network', async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+    return { lan: lanMode };
   });
   // Settings -> About: open the data folder in Explorer. Only the data dir, nothing the page names.
   ipcMain.removeHandler('nodeweare:open-data-dir');

@@ -4,7 +4,9 @@
  */
 import type {
   AccountInfo,
+  AgentCommand,
   AgentInfo,
+  Attachment,
   ApprovalItem,
   Bootstrap,
   ChangedFile,
@@ -21,6 +23,11 @@ import type {
   RemotePeerInfo,
   Settings,
   TurnsStatus,
+  TerminalView,
+  DirEntry,
+  PanelFile,
+  GitInfo,
+  PullRequest,
 } from '../types';
 
 export class ApiError extends Error {
@@ -46,6 +53,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 const enc = encodeURIComponent;
+
+/** What a message carries besides its text (v4.1). */
+export interface SendExtras {
+  attachments?: string[];
+  plan?: boolean;
+}
 
 export const api = {
   bootstrap: () => request<Bootstrap & { ok: true }>('GET', '/api/bootstrap'),
@@ -79,19 +92,53 @@ export const api = {
   demoPeer: () => request<{ remotePeers: RemotePeerInfo[]; remoteAgents: AgentInfo[] }>('POST', '/api/remote/demo-peer'),
   disconnectRemote: (peerId: string) => request('DELETE', `/api/remote/${enc(peerId)}`),
 
-  openDm: (agentRef: string) => request<{ conversation: Conversation }>('POST', '/api/conversations/dm', { agentRef }),
+  /** fresh = a brand-new chat ("New chat") instead of the standing one with this agent. */
+  openDm: (agentRef: string, fresh = false) => request<{ conversation: Conversation }>('POST', '/api/conversations/dm', { agentRef, fresh }),
   createGroup: (g: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string; rounds?: number }) =>
     request<{ conversation: Conversation }>('POST', '/api/conversations/group', g),
   updateConversation: (id: string, patch: GroupPatch) =>
     request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, patch),
   deleteConversation: (id: string) => request('DELETE', `/api/conversations/${enc(id)}`),
   messages: (id: string) => request<{ messages: ChatMessage[] }>('GET', `/api/conversations/${enc(id)}/messages`),
-  send: (id: string, content: string, replyToId: string | null = null) =>
-    request('POST', `/api/conversations/${enc(id)}/messages`, { content, ...(replyToId ? { replyToId } : {}) }),
+  send: (id: string, content: string, replyToId: string | null = null, extra: SendExtras = {}) =>
+    request('POST', `/api/conversations/${enc(id)}/messages`, {
+      content,
+      ...(replyToId ? { replyToId } : {}),
+      ...(extra.attachments?.length ? { attachments: extra.attachments } : {}),
+      ...(extra.plan ? { plan: true } : {}),
+    }),
+
+  /** Uploads one composer attachment (base64 in JSON — the admin API only speaks JSON). */
+  uploadAttachment: (conversationId: string, file: { name: string; mime: string; data: string }) =>
+    request<{ attachment: Attachment }>('POST', '/api/attachments', { conversationId, ...file }),
+  deleteAttachment: (id: string) => request('DELETE', `/api/attachments/${enc(id)}`),
+  attachmentUrl: (id: string) => `/api/attachments/${enc(id)}`,
+
+  // ---------- v4.2 panels: terminal, files, undo, checkpoints, branches / push / PR ----------
+  terminal: (id: string) => request<{ terminal: TerminalView }>('GET', `/api/conversations/${enc(id)}/terminal`),
+  terminalInput: (id: string, line: string) => request<{ terminal: TerminalView }>('POST', `/api/conversations/${enc(id)}/terminal/input`, { line }),
+  terminalInterrupt: (id: string) => request<{ terminal: TerminalView }>('POST', `/api/conversations/${enc(id)}/terminal/interrupt`, {}),
+  terminalClear: (id: string) => request<{ terminal: TerminalView }>('POST', `/api/conversations/${enc(id)}/terminal/clear`, {}),
+  terminalKill: (id: string) => request<{ killed: boolean }>('DELETE', `/api/conversations/${enc(id)}/terminal`),
+  tree: (id: string, path: string) => request<{ path: string; entries: DirEntry[]; truncated: boolean }>('GET', `/api/conversations/${enc(id)}/tree?path=${enc(path)}`),
+  readFile: (id: string, path: string) => request<{ file: PanelFile }>('GET', `/api/conversations/${enc(id)}/file?path=${enc(path)}`),
+  rawFileUrl: (id: string, path: string) => `/api/conversations/${enc(id)}/file/raw?path=${enc(path)}`,
+  undoEdit: (id: string, toolId: string, force = false) => request<{ path: string; action: string }>('POST', `/api/conversations/${enc(id)}/edits/${enc(toolId)}/undo`, { force }),
+  checkpointPreview: (id: string, messageId: string) =>
+    request<{ files: { path: string; status: 'added' | 'deleted' | 'modified' }[] }>('GET', `/api/conversations/${enc(id)}/checkpoints/${enc(messageId)}`),
+  restoreCheckpoint: (id: string, messageId: string) =>
+    request<{ restored: number; removed: number; files: number }>('POST', `/api/conversations/${enc(id)}/checkpoints/${enc(messageId)}/restore`, {}),
+  branches: (id: string) => request<{ git: GitInfo }>('GET', `/api/conversations/${enc(id)}/branches`),
+  switchBranch: (id: string, name: string, create = false) => request<{ git: GitInfo }>('POST', `/api/conversations/${enc(id)}/branches`, { name, create }),
+  push: (id: string) => request<{ git: GitInfo }>('POST', `/api/conversations/${enc(id)}/push`, {}),
+  pullRequest: (id: string) => request<{ pr: PullRequest | null; gh: { installed: boolean; signedIn: boolean } }>('GET', `/api/conversations/${enc(id)}/pr`),
+  createPullRequest: (id: string, input: { title?: string; body?: string; draft?: boolean }) => request<{ pr: PullRequest }>('POST', `/api/conversations/${enc(id)}/pr`, input),
+  files: (id: string, q: string) => request<{ folder: string | null; files: string[] }>('GET', `/api/conversations/${enc(id)}/files?q=${enc(q)}`),
+  commands: (id: string) => request<{ provider: string | null; session: boolean; commands: AgentCommand[] }>('GET', `/api/conversations/${enc(id)}/commands`),
   stop: (id: string) => request('POST', `/api/conversations/${enc(id)}/stop`),
 
   inspectFolder: (path: string) => request<{ folder: FolderInfo }>('POST', '/api/workspace/inspect', { path }),
-  createTask: (t: { name?: string; agentRef: string; cwd: string; isolate?: boolean; permissionMode?: PermissionMode; model?: string; effort?: Effort | '' }) =>
+  createTask: (t: { name?: string; agentRef: string; cwd?: string; computer?: boolean; isolate?: boolean; permissionMode?: PermissionMode; model?: string; effort?: Effort | '' }) =>
     request<{ conversation: Conversation }>('POST', '/api/conversations/task', t),
   setPermissionMode: (id: string, permissionMode: PermissionMode) =>
     request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, { permissionMode }),

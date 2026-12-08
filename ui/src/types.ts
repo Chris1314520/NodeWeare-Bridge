@@ -105,6 +105,8 @@ export interface Workspace {
   branch: string | null;
   baseBranch?: string | null;
   isolated: boolean;
+  /** "This computer": the agent works from the user's home folder, not inside one project. */
+  computer?: boolean;
 }
 
 export interface Conversation {
@@ -116,6 +118,8 @@ export interface Conversation {
   maxAutoHops: number;
   members: ConversationMember[];
   unread: boolean;
+  /** A fresh chat that takes its title from the first message. */
+  autoTitle?: boolean;
   workspace?: Workspace | null;
   permissionMode?: PermissionMode;
   sessions?: Record<string, string>;
@@ -144,6 +148,54 @@ export interface ToolCall {
   status: ToolStatus;
   output?: string;
   at?: number;
+  /** v4.2: this edit's file was saved before it ran, so it can be undone. */
+  undoable?: boolean;
+  file?: string;
+  undone?: boolean;
+}
+
+/** v4.2 panels */
+export interface TerminalView {
+  running: boolean;
+  output: string;
+  shell: string;
+  cwd?: string;
+  urls: string[];
+}
+export interface DirEntry {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  size?: number;
+}
+export interface PanelFile {
+  path: string;
+  size: number;
+  kind: 'text' | 'image' | 'binary';
+  text?: string;
+  truncated?: boolean;
+}
+export interface GitInfo {
+  isGit: boolean;
+  current?: string | null;
+  hasCommits?: boolean;
+  branches?: string[];
+  remote?: string | null;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+}
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: string;
+  title: string;
+  draft: boolean;
+}
+export interface Checkpoint {
+  sha: string;
+  at: number;
+  restoredAt?: number;
 }
 
 export interface ChangedFile {
@@ -164,6 +216,63 @@ export interface FolderInfo {
 
 export type MessageStatus = 'streaming' | 'done' | 'error' | 'awaiting_approval' | 'blocked' | 'stopped';
 
+/** A file attached to a message (src/host/attachments.mjs). */
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'text' | 'file';
+  path?: string;
+}
+
+/** One item of the agent's own to-do list. */
+export interface TodoItem {
+  id: string;
+  content: string;
+  activeForm?: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+/** A sub-agent the agent started for part of the work. */
+export interface SubagentRun {
+  id: string;
+  description: string;
+  agentType: string;
+  status: 'running' | 'done' | 'error' | 'stopped';
+  toolUses: number;
+  lastTool: string;
+  summary: string;
+}
+
+export interface Compaction {
+  trigger: 'auto' | 'manual';
+  preTokens: number | null;
+  postTokens: number | null;
+  at: number;
+}
+
+/** Plan quota: a warning, or a hit (with when it comes back, unix seconds, and when we continue, ms). */
+export interface RateLimitInfo {
+  status: 'allowed_warning' | 'rejected';
+  resetsAt: number | null;
+  kind?: string;
+  utilization?: number | null;
+  provider?: string;
+  autoResumeAt?: number;
+}
+
+/** A slash command or skill from the agent's own folders (src/agents/commands.mjs). */
+export interface AgentCommand {
+  name: string;
+  description: string;
+  kind: 'command' | 'skill' | 'prompt';
+  source: 'claude' | 'codex';
+  scope: 'user' | 'project';
+  insert: string;
+  argumentHint: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -183,6 +292,23 @@ export interface ChatMessage {
     passed?: boolean;
     /** Auto-pick note: who the lead chose. */
     pick?: { ref: string; by: string; how: string };
+    // ----- what a human message carried (v4.1) -----
+    attachments?: Attachment[];
+    /** absolute paths of @files */
+    refs?: string[];
+    /** the slash command / skill it invoked */
+    command?: string;
+    /** sent in plan mode (on a reply: this reply is a plan to approve) */
+    plan?: boolean;
+    /** sent automatically when the quota came back */
+    auto?: boolean;
+    // ----- an agent reply's progress (v4.1) -----
+    todos?: TodoItem[];
+    subagents?: SubagentRun[];
+    compactions?: Compaction[];
+    rateLimit?: RateLimitInfo;
+    /** v4.2: the folder as it was right before this turn (git folders only). */
+    checkpoint?: Checkpoint;
   } | null;
   createdAt: number;
 }
@@ -230,6 +356,8 @@ export interface Settings {
   'agents.autoTitle': boolean;
   'threads.maxConcurrent': number;
   'threads.keepAwake': boolean;
+  'threads.resumeAfterLimit': boolean;
+  'devices.phoneLiveView': boolean;
   'workspace.worktreeDir': string;
   'workspace.branchPrefix': string;
   'workspace.isolateByDefault': boolean;

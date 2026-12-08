@@ -32,4 +32,25 @@ final class RoomProtocolTests: XCTestCase {
         XCTAssertEqual(frame.eph, 1)
         XCTAssertEqual(Data(base64URL: frame.iv)?.count, 12)
     }
+    func testLiveFramesAreEphemeralAndStopCarriesSendTime() throws {
+        XCTAssertTrue(RoomCipher.ephemeral("live.open"))
+        XCTAssertTrue(RoomCipher.ephemeral("live.stop"))
+        XCTAssertFalse(RoomCipher.ephemeral("approval.response"))
+        let pair = try Pairing.parse("http://127.0.0.1:8781/m/#room=nw_fixture2026&key=\(key)")
+        let cipher = try RoomCipher(pair)
+        let data = try cipher.encode(["kind": "live.stop", "conversationId": "conv-demo"], sender: "mobile-fixture")
+        let frame = try JSONDecoder().decode(Envelope.self, from: data)
+        XCTAssertEqual(frame.eph, 1)
+    }
+    func testLiveModelsDecodeLeniently() throws {
+        let row = try JSONDecoder().decode(LiveConversation.self, from: Data(#"{"id":"c1","where":"computer","busy":true,"updatedAt":1700000000000}"#.utf8))
+        XCTAssertEqual(row.place, "computer")
+        XCTAssertTrue(row.busy)
+        XCTAssertEqual(row.agents, [])
+        let message = try JSONDecoder().decode(LiveMessage.self, from: Data(#"{"id":"m1","senderType":"agent","status":"streaming","todos":[{"text":"a","status":"in_progress"}],"quota":null}"#.utf8))
+        XCTAssertTrue(message.isStreaming)
+        XCTAssertFalse(message.isHuman)
+        XCTAssertEqual(message.todos.count, 1)
+        XCTAssertNil(message.quota)
+    }
 }

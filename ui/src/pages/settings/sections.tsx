@@ -22,6 +22,7 @@ import {
   FoldVertical,
   GitBranch,
   Globe,
+  Hourglass,
   Info,
   Keyboard,
   Layers,
@@ -46,6 +47,7 @@ import {
   Trash2,
   Type,
   Volume2,
+  Smartphone,
   Wind,
   Zap,
 } from 'lucide-react';
@@ -59,7 +61,10 @@ import { SHORTCUTS } from '../../shell/useShortcuts';
 import { BoolSetting, ChoiceSetting, SelectSetting, StepperSetting, TextSetting } from './controls';
 import { LocalAgents } from './LocalAgents';
 
-export type SectionId = 'appearance' | 'chat' | 'agentDefaults' | 'agents' | 'threads' | 'workspace' | 'diff' | 'notifications' | 'security' | 'shortcuts' | 'about';
+export type SectionId = 'general' | 'appearance' | 'chat' | 'threads' | 'agents' | 'diff' | 'workspace' | 'notifications' | 'shortcuts' | 'security' | 'about';
+
+/** Section order, following T3 Code's settings: general first, maintenance last. */
+const ORDER: SectionId[] = ['general', 'appearance', 'chat', 'threads', 'agents', 'diff', 'workspace', 'notifications', 'shortcuts', 'security', 'about'];
 
 export interface SettingItem {
   key: string;
@@ -138,7 +143,18 @@ export function useSections(): Section[] {
     if (!ok) actions.toast(t.notifyBlocked, 'error');
   };
 
-  return [
+  const sections: Section[] = [
+    {
+      id: 'general',
+      title: t.secGeneral,
+      icon: Globe,
+      color: 'blue',
+      items: [
+        item('lang', t.languageLabel, undefined, <ChoiceSetting k="appearance.language" icon={Globe} color="blue" title={t.languageLabel} options={[['auto', t.langAuto], ['zh', '中文'], ['en', 'English'], ['ja', '日本語']]} />),
+        item('time', t.timeFormat, undefined, <ChoiceSetting k="chat.timeFormat" icon={Clock} color="gray" title={t.timeFormat} options={[['system', t.timeSystem], ['12h', t.time12], ['24h', t.time24]]} />),
+        item('send', t.sendShortcut, undefined, <ChoiceSetting k="chat.sendShortcut" icon={CornerDownLeft} color="blue" title={t.sendShortcut} options={[['enter', t.sendEnter], ['mod-enter', t.sendModEnter]]} />),
+      ],
+    },
     {
       id: 'appearance',
       title: t.secAppearance,
@@ -147,7 +163,6 @@ export function useSections(): Section[] {
       resetScope: 'appearance',
       items: [
         item('theme', t.appearance, undefined, <ChoiceSetting k="appearance.theme" icon={SunMoon} color="indigo" title={t.appearance} options={[['system', t.themeSystem], ['light', t.themeLight], ['dark', t.themeDark]]} />),
-        item('lang', t.languageLabel, undefined, <ChoiceSetting k="appearance.language" icon={Globe} color="blue" title={t.languageLabel} options={[['auto', t.langAuto], ['zh', '中文'], ['en', 'English'], ['ja', '日本語']]} />),
         item('size', t.textSize, undefined, <ChoiceSetting k="appearance.textSize" icon={Type} color="slate" title={t.textSize} options={[['small', t.sizeSmall], ['medium', t.sizeMedium], ['large', t.sizeLarge]]} />),
         item('contrast', t.contrast, undefined, <ChoiceSetting k="appearance.contrast" icon={Contrast} color="gray" title={t.contrast} options={[['standard', t.contrastStandard], ['high', t.contrastHigh]]} />),
         item('icons', t.showAgentIcons, t.showAgentIconsHint, <BoolSetting k="appearance.showAgentIcons" icon={Bot} color="teal" title={t.showAgentIcons} hint={t.showAgentIconsHint} />),
@@ -163,20 +178,19 @@ export function useSections(): Section[] {
       color: 'blue',
       resetScope: 'chat',
       items: [
-        item('send', t.sendShortcut, undefined, <ChoiceSetting k="chat.sendShortcut" icon={CornerDownLeft} color="blue" title={t.sendShortcut} options={[['enter', t.sendEnter], ['mod-enter', t.sendModEnter]]} />),
         item('follow', t.followUp, t.followUpHint, <ChoiceSetting k="chat.followUp" icon={Send} color="indigo" title={t.followUp} hint={t.followUpHint} options={[['queue', t.followQueue], ['steer', t.followSteer]]} />),
         item('tools', t.toolDisplay, undefined, <ChoiceSetting k="chat.toolDisplay" icon={ListTree} color="teal" title={t.toolDisplay} options={[['collapsed', t.toolCollapsed], ['expanded', t.toolExpanded]]} />),
         item('stream', t.streaming, t.streamingHint, <BoolSetting k="chat.streaming" icon={Zap} color="orange" title={t.streaming} hint={t.streamingHint} />),
-        item('time', t.timeFormat, undefined, <ChoiceSetting k="chat.timeFormat" icon={Clock} color="gray" title={t.timeFormat} options={[['system', t.timeSystem], ['12h', t.time12], ['24h', t.time24]]} />),
         item('width', t.chatWidth, undefined, <ChoiceSetting k="chat.width" icon={Columns2} color="slate" title={t.chatWidth} options={[['standard', t.widthStandard], ['wide', t.widthWide]]} />),
       ],
     },
     {
-      id: 'agentDefaults',
-      title: t.secAgentDefaults,
+      id: 'agents',
+      title: t.secAgentsV4,
       icon: Bot,
       color: 'indigo',
       resetScope: 'agents',
+      extra: <LocalAgents />,
       items: [
         item('agent', t.defaultAgent, undefined, <SelectSetting k="agents.defaultAgent" icon={Bot} color="indigo" title={t.defaultAgent} options={[['', t.firstReady], ...sessionAgents.map((a) => [a.ref, a.name] as [string, string])]} />),
         item('claude', t.claudeModel, t.modelDefaultPh, <TextSetting k="agents.claudeModel" icon={Cpu} color="orange" title={t.claudeModel} placeholder={t.modelDefaultPh} />),
@@ -188,22 +202,15 @@ export function useSections(): Section[] {
       ],
     },
     {
-      id: 'agents',
-      title: t.secAgents,
-      icon: Cpu,
-      color: 'teal',
-      items: [],
-      extra: <LocalAgents />,
-    },
-    {
       id: 'threads',
-      title: t.secThreads,
+      title: t.secSessions,
       icon: Layers,
       color: 'orange',
       resetScope: 'threads',
       items: [
         item('max', t.maxConcurrent, t.maxConcurrentHint, <StepperSetting k="threads.maxConcurrent" min={1} max={8} icon={Layers} color="orange" title={t.maxConcurrent} hint={t.maxConcurrentHint} render={(n) => format(t.nAtOnce, { n })} />),
         item('awake', t.keepAwake, t.keepAwakeHint, <BoolSetting k="threads.keepAwake" icon={Coffee} color="pink" title={t.keepAwake} hint={t.keepAwakeHint} />),
+        item('resume', t.resumeAfterLimit, t.resumeAfterLimitHint, <BoolSetting k="threads.resumeAfterLimit" icon={Hourglass} color="teal" title={t.resumeAfterLimit} hint={t.resumeAfterLimitHint} />),
       ],
     },
     {
@@ -221,7 +228,7 @@ export function useSections(): Section[] {
     },
     {
       id: 'diff',
-      title: t.secDiff,
+      title: t.secDiffPr,
       icon: FileDiff,
       color: 'pink',
       resetScope: 'diff',
@@ -249,7 +256,7 @@ export function useSections(): Section[] {
     },
     {
       id: 'security',
-      title: t.secSecurity,
+      title: t.secDevices,
       icon: Shield,
       color: 'slate',
       items: d
@@ -262,6 +269,7 @@ export function useSections(): Section[] {
             item('scope', t.connectionMode, undefined, <Row icon={Radio} color="blue" title={t.connectionMode} hint={t.connectionHint} value={connectionScope(d.publicOrigin, d.tunnel, t)} />),
             item('relay', t.relayAddress, undefined, <Row icon={Globe} color="teal" title={t.relayAddress} value={<span className="mono">{d.publicOrigin}</span>} />),
             item('pair', t.goPair, undefined, <Row icon={QrCode} color="green" title={t.pairPhone} onClick={() => actions.setNav('devices')} />),
+            item('live', t.phoneLiveView, t.phoneLiveViewHint, <BoolSetting k="devices.phoneLiveView" icon={Smartphone} color="purple" title={t.phoneLiveView} hint={t.phoneLiveViewHint} />),
           ]
         : [],
       extra: <RedlineRules t={t} />,
@@ -295,4 +303,5 @@ export function useSections(): Section[] {
       ],
     },
   ];
+  return ORDER.map((id) => sections.find((sec) => sec.id === id)).filter((sec): sec is Section => Boolean(sec));
 }

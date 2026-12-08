@@ -122,7 +122,8 @@
 .send-btn,
 .agent-choice-item,
 .segmented button,
-.rail-item,
+.sb-item,
+.sb-thread,
 .list-row,
 .ios-row.is-button,
 .chip {
@@ -140,7 +141,7 @@
   scale: 0.88;
 }
 /* Big tappable rows dip less, like SpringPressButtonStyle(scale: 0.98) on iOS */
-:is(.rail-item, .list-row, .ios-row.is-button):active:not(:disabled) {
+:is(.sb-item, .sb-thread, .list-row, .ios-row.is-button):active:not(:disabled) {
   scale: 0.98;
   transition-duration: var(--t-fast), var(--t-fast), var(--t-fast), var(--t-fast), var(--t-mid), 90ms;
   transition-timing-function: ease, ease, ease, ease, ease, ease-out;
@@ -159,7 +160,7 @@
     animation-timing-function: ease-out;
   }
   .logo-spin:active,
-  :is(.btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .rail-item, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
+  :is(.btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .sb-item, .sb-thread, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
     scale: none;
   }
 }
@@ -172,6 +173,6 @@
   animation-duration: 160ms;
   animation-timing-function: ease-out;
 }
-:root[data-motion='reduce'] :is(.logo-spin, .btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .rail-item, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
+:root[data-motion='reduce'] :is(.logo-spin, .btn, .icon-btn, .send-btn, .agent-choice-item, .segmented button, .sb-item, .sb-thread, .list-row, .ios-row.is-button, .chip):active:not(:disabled) {
   scale: none;
 }

@@ -1,0 +1,605 @@
+/*
+ * v4.1 — input and process: composer attachments, the @ and / menus, plan mode, the agent's to-do
+ * list, sub-agent rows, compaction notices, plan approval and the quota banner.
+ */
+
+/* ---------- Composer: left cluster, + button, plan chip, drop zone ---------- */
+.composer-left {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+/* the toolbar's chips join the same wrapping row as + and plan mode */
+.composer-left .composer-tools {
+  display: contents;
+}
+.composer-attach {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--ink-2);
+  border: 0.85px solid var(--line-strong);
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast) var(--ease-out);
+}
+.composer-attach:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.composer-attach:active {
+  transform: scale(0.9);
+}
+.chip.plan-chip {
+  cursor: pointer;
+  gap: 5px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.chip.plan-chip.is-on {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.composer-box {
+  position: relative;
+}
+.composer-box.is-plan {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line-strong));
+}
+.composer-box.is-dragging {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+  pointer-events: none;
+  animation: fade-in var(--t-fast) var(--ease-out);
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- Attachment chips (above the input) ---------- */
+.att-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 0 4px;
+  list-style: none;
+}
+.att-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 230px;
+  padding: 4px 26px 4px 4px;
+  border-radius: 12px;
+  background: var(--paper-2);
+  border: 0.85px solid var(--line);
+  animation: att-in 260ms var(--ease-out);
+}
+@keyframes att-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+.att-chip.status-error {
+  border-color: color-mix(in srgb, var(--redline) 40%, var(--line));
+}
+.att-thumb,
+.att-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.att-thumb {
+  object-fit: cover;
+}
+.att-icon {
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+.att-chip.status-error .att-icon {
+  color: var(--redline);
+}
+.att-text {
+  display: grid;
+  min-width: 0;
+}
+.att-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.att-size {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.att-spin {
+  position: absolute;
+  right: 28px;
+  top: 8px;
+}
+.att-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--ink-2);
+  background: var(--paper-3);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.att-remove:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* ---------- @ and / menu ---------- */
+.suggest-pop {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: calc(100% - 8px);
+  z-index: 6;
+  max-width: 560px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float), 0 0 0 1px var(--line);
+  overflow: hidden;
+  animation: pop-in 180ms var(--ease-out);
+  transform-origin: bottom left;
+}
+.suggest-pop ul {
+  max-height: 300px;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  list-style: none;
+}
+.suggest-group {
+  padding: 8px 9px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 9px;
+  text-align: left;
+}
+.suggest-row.is-picked {
+  background: var(--accent-soft);
+}
+.suggest-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  background: var(--paper-2);
+}
+.suggest-icon.icon-builtin {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.suggest-icon.icon-skill {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.suggest-icon.icon-member {
+  background: transparent;
+}
+.suggest-label {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+.suggest-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.suggest-empty {
+  margin: 0;
+  padding: 14px 14px 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.suggest-foot {
+  padding: 6px 14px 8px;
+  border-top: 0.85px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+/* ---------- What a sent message carried ---------- */
+.line-human .msg-atts {
+  justify-items: end;
+}
+.msg-atts {
+  display: grid;
+  gap: 6px;
+}
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.msg-image {
+  display: block;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 0.85px solid var(--line);
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.msg-image:hover {
+  transform: scale(1.02);
+}
+.msg-image img {
+  display: block;
+  max-width: 220px;
+  max-height: 180px;
+  object-fit: cover;
+}
+.msg-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 12.5px;
+}
+.msg-file:hover {
+  background: var(--hover);
+}
+.msg-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-file-size {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.msg-refs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.msg-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.tag-plan {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* ---------- To-do card ---------- */
+.todo-card {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  overflow: hidden;
+}
+.todo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px 7px 12px;
+  font-size: 12.5px;
+  text-align: left;
+  transition: background var(--t-fast);
+}
+.todo-head:hover {
+  background: var(--hover);
+}
+.todo-title {
+  font-weight: 600;
+}
+.todo-count {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.todo-bar {
+  flex: 1;
+  height: 4px;
+  min-width: 40px;
+  border-radius: 999px;
+  background: var(--paper-3);
+  overflow: hidden;
+}
+.todo-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ok);
+  transition: width var(--t-slow) var(--ease-out);
+}
+.todo-caret {
+  flex: none;
+  color: var(--ink-3);
+  transition: transform var(--t-mid) var(--ease-out);
+}
+.todo-card.is-open .todo-caret {
+  transform: rotate(180deg);
+}
+.todo-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 2px 12px 10px;
+  list-style: none;
+}
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  animation: att-in 240ms var(--ease-out);
+}
+.todo-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.todo-item.status-completed .todo-mark {
+  color: var(--on-accent);
+  background: var(--ok);
+}
+.todo-item.status-completed .todo-text {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent);
+}
+.todo-item.status-in_progress .todo-mark {
+  color: var(--accent);
+}
+.todo-item.status-in_progress .todo-text {
+  font-weight: 500;
+}
+.todo-mark .spin {
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---------- Sub-agents ---------- */
+.subagent-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 10px 5px 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 0.85px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  animation: att-in 240ms var(--ease-out);
+}
+.subagent-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+.subagent-row.status-running .subagent-mark {
+  background: var(--accent-soft);
+}
+.subagent-row.status-error .subagent-mark,
+.subagent-row.status-stopped .subagent-mark {
+  color: var(--redline);
+  background: var(--redline-soft);
+}
+.subagent-bot {
+  flex: none;
+  color: var(--ink-3);
+}
+.subagent-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.subagent-type {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--paper-3);
+  font-size: 11px;
+}
+.subagent-meta {
+  margin-left: auto;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* ---------- Compaction notice, quota stop ---------- */
+.compact-note,
+.quota-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: var(--paper-2);
+  border: 0.85px dashed var(--line-strong);
+}
+.quota-inline {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-style: solid;
+  border-color: transparent;
+}
+
+/* ---------- Plan reply and its approval ---------- */
+.bubble-agent.is-plan {
+  border: 0.85px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.plan-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+}
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  animation: att-in 300ms var(--ease-out);
+}
+.plan-actions .btn {
+  gap: 6px;
+}
+
+/* ---------- Quota banner (above the composer) ---------- */
+.quota-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 9px 10px 9px 14px;
+  border-radius: 16px;
+  font-size: 13px;
+  animation: att-in 280ms var(--ease-out);
+}
+.quota-banner.is-hit {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.quota-banner.is-warn {
+  background: var(--paper-2);
+  color: var(--ink-2);
+}
+.quota-text {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.quota-text strong {
+  font-weight: 600;
+}
+.quota-text span {
+  color: color-mix(in srgb, currentColor 80%, var(--ink-2));
+}
+
+/* ---------- Side panel: To-dos tab ---------- */
+.todos-tab {
+  display: grid;
+  gap: 18px;
+  padding: 4px 2px;
+}
+.todos-tab section {
+  display: grid;
+  gap: 6px;
+}
+.todos-tab-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.todos-tab .todo-list {
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .att-chip,
+  .todo-item,
+  .subagent-row,
+  .plan-actions,
+  .quota-banner,
+  .suggest-pop {
+    animation: none;
+  }
+}
+[data-motion='reduce'] :is(.att-chip, .todo-item, .subagent-row, .plan-actions, .quota-banner, .suggest-pop) {
+  animation: none;
+}

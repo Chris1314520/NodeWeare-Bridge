@@ -15,7 +15,11 @@ import { classifyRisk } from '../risk.mjs';
 export const PERMISSION_MODES = ['supervised', 'edits', 'full'];
 export const DEFAULT_PERMISSION_MODE = 'edits';
 
-const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'TodoWrite', 'TodoRead', 'ExitPlanMode', 'Task', 'TaskOutput', 'Skill']);
+// Bookkeeping and sub-agent launchers count as reads: a sub-agent's own tool calls pass this policy too.
+const READ_TOOLS = new Set([
+  'Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'TodoWrite', 'TodoRead', 'ExitPlanMode', 'EnterPlanMode',
+  'Task', 'Agent', 'TaskOutput', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Skill',
+]);
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const NETWORK_TOOLS = new Set(['WebFetch', 'WebSearch']);
 
@@ -63,7 +67,7 @@ export function isInside(root, target) {
 /**
  * @returns {{ action: 'allow' | 'deny' | 'approve', reason: string, risk: object, summary: string, kind: string }}
  */
-export function decideToolCall({ toolName, input = {}, mode = DEFAULT_PERMISSION_MODE, readOnly = false, cwd = null }) {
+export function decideToolCall({ toolName, input = {}, mode = DEFAULT_PERMISSION_MODE, readOnly = false, cwd = null, plan = false }) {
   const kind = toolKind(toolName);
   const summary = summarizeTool(toolName, input, cwd);
   const risk = classifyRisk({ command: summary, action: `${toolName} ${summary}`, files: touchedPaths(input) });
@@ -74,6 +78,14 @@ export function decideToolCall({ toolName, input = {}, mode = DEFAULT_PERMISSION
     if (touchedPaths(input).some((p) => !isInside(cwd, p))) return verdict('deny', 'Remote sessions cannot read outside the shared folder.');
     if (risk.requiresApprovalByDefault) return verdict('deny', 'Remote sessions cannot touch secrets.');
     return verdict('allow', 'read-only');
+  }
+
+  // Plan mode changes nothing: edits are refused, and only harmless commands may run.
+  if (plan) {
+    if (kind === 'edit') return verdict('deny', 'Plan mode: describe this change in the plan instead of making it.');
+    if (kind === 'exec' && risk.level !== 'LOW') return verdict('deny', 'Plan mode: only read-only commands may run while planning.');
+    if (risk.requiresApprovalByDefault) return verdict('approve', `${risk.level} risk`);
+    return verdict('allow', 'plan mode');
   }
 
   if (risk.requiresApprovalByDefault) return verdict('approve', `${risk.level} risk`);

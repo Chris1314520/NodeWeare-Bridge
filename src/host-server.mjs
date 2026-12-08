@@ -11,7 +11,7 @@
  */
 import os from 'node:os';
 import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import QRCode from 'qrcode';
 import { createLocalRelayServer, startCloudflaredTunnel } from './local-relay.mjs';
 import { buildPairingUrl, generatePairingPin, generateRoomId, generateSecretKey, keyFingerprint } from './crypto.mjs';
@@ -31,9 +31,13 @@ import { ChatStore } from './orchestrator/chat-store.mjs';
 import { GroupRouter } from './orchestrator/group-router.mjs';
 import { createResponderPicker } from './orchestrator/auto-pick.mjs';
 import { RemotePeerManager, canShareRemoteAgent, isTextOnlyAgent, READONLY_SESSION_PROVIDERS } from './orchestrator/remote-manager.mjs';
-import { runAgentTurn, supportsSessions } from './agents/engine.mjs';
+import { canWorkInFolder, runAgentTurn, supportsSessions } from './agents/engine.mjs';
+import { expandCommand, listCommands } from './agents/commands.mjs';
+import { renderMessage } from './agents/message-parts.mjs';
+import { PLAN_INSTRUCTIONS } from './agents/plan-mode.mjs';
 import { PERMISSION_MODES, REASON_LABELS, normalizeMode } from './agents/policy.mjs';
 import { inspectFolder, createWorktree, removeWorktreeIfClean, listChanges, fileDiff, commitAll } from './workspace/git-workspace.mjs';
+import { resolveFileRefs, searchFiles } from './workspace/file-index.mjs';
 import { BridgeStore } from './store.mjs';
 import { classifyRisk } from './risk.mjs';
 import { HttpError, guardAdminRequest, sendJson } from './host/http.mjs';
@@ -41,6 +45,11 @@ import { createEventHub } from './host/event-hub.mjs';
 import { createApprovalGate } from './host/approval-gate.mjs';
 import { createMobileBridge } from './host/mobile-bridge.mjs';
 import { buildRoutes, createRouter } from './host/routes.mjs';
+import { AttachmentStore } from './host/attachments.mjs';
+import { createLimitResume } from './host/limit-resume.mjs';
+import { createWorkbench } from './host/workbench.mjs';
+import { createLiveFeed } from './host/live-feed.mjs';
+import { buildWorkbenchRoutes } from './host/workbench-routes.mjs';
 
 /** Prefer physical RFC1918 Wi-Fi/Ethernet NICs over WSL/Docker/Hyper-V virtual adapters. */
 function lanAddress() {
@@ -152,9 +161,12 @@ export async function createNodeWeareHost({
       onLog(`[keep-awake] ${err.message}`);
     }
   };
+  // The phone's live view taps every event (assigned once the room exists, see live-feed.mjs).
+  let liveFeed = null;
   const broadcast = (evt) => {
     events.broadcast(evt);
     if (evt.type === 'conversation.busy') syncKeepAwake();
+    liveFeed?.onEvent(evt);
   };
   // Settings -> Threads -> "run at most N at once": local agent turns past the cap wait their turn.
   const turnLimiter = createTurnLimiter({
@@ -237,6 +249,7 @@ export async function createNodeWeareHost({
   groupRouter = new GroupRouter({
     chatStore,
     onEvent: broadcast,
+    onRateLimited: ({ conversationId, messageId, rateLimit }) => armLimitResume(conversationId, messageId, rateLimit),
     requestApprovalGate: ({ conversationId, agentMember, prompt, risk, signal }) =>
       approvalGate.request({
         agentName: agentMember.name,
@@ -252,15 +265,16 @@ export async function createNodeWeareHost({
     // Claude sessions put every tool call through the redline, so a scary-looking prompt alone needn't block.
     skipPromptGate: (conv, member) =>
       member.origin !== 'remote' && member.provider === 'claude' && Boolean(conv.workspace?.cwd || resolveAgent(member.ref)?.persona?.folder),
-    executeAgentTurn: async ({ agentRef, conversation, messages, systemPrompt, onDelta, onTool, signal }) => {
+    executeAgentTurn: async ({ agentRef, conversation, messages, systemPrompt, onDelta, onTool, onProgress, plan, signal }) => {
       const agent = resolveAgent(agentRef);
       if (!agent) throw new Error(`Agent "${agentRef}" is offline or unavailable.`);
       if (agent.origin === 'remote') {
+        // Another PC cannot open our files: attachments and @files travel as text.
         return remoteManager.runRemoteAgentTurn({
           peerDeviceId: agent.peerDeviceId,
           agentId: agent.id,
-          messages,
-          systemPrompt,
+          messages: messages.map((m) => ({ role: m.role, name: m.name, content: renderMessage(m, 'inline') })),
+          systemPrompt: plan ? [systemPrompt, PLAN_INSTRUCTIONS].filter(Boolean).join('\n\n') : systemPrompt,
           onDelta,
           signal,
         });
@@ -270,7 +284,7 @@ export async function createNodeWeareHost({
       }
       // A role's standing instructions come first, then whatever the group mode asks of it.
       const fullPrompt = [agent.persona?.instructions, systemPrompt].filter(Boolean).join('\n\n');
-      return turnLimiter.run(() => runLocalTurn({ agent, conversation, messages, systemPrompt: fullPrompt, onDelta, onTool, signal }), {
+      return turnLimiter.run(() => runLocalTurn({ agent, conversation, messages, systemPrompt: fullPrompt, onDelta, onTool, onProgress, plan, signal }), {
         signal,
         key: agent.ref,
         keyMax: agent.persona?.maxConcurrent || 0,
@@ -339,21 +353,31 @@ export async function createNodeWeareHost({
   }
 
   /** One local agent turn: a coding session when the conversation has a folder, otherwise a one-shot chat. */
-  async function runLocalTurn({ agent, conversation, messages, systemPrompt, onDelta, onTool, signal }) {
+  async function runLocalTurn({ agent, conversation, messages, systemPrompt, onDelta, onTool, onProgress, plan = false, signal }) {
     const engine = engineOf(agent);
     const ws = workSetup(agent, conversation);
-    if (ws && supportsSessions(engine)) {
+    if (ws && canWorkInFolder(engine)) {
       if (!(await inspectFolder(ws.cwd)).exists) throw new Error(`The working folder no longer exists: ${ws.cwd}`);
       // Fresh state: a session id saved by an earlier turn of this same conversation.
-      const sessions = chatStore.getConversation(conversation.id)?.sessions || conversation.sessions || {};
+      const current = chatStore.getConversation(conversation.id) || conversation;
+      const sessions = current.sessions || {};
+      // "Go back to before this turn": snapshot the folder first (git folders only).
+      const checkpoint = plan ? null : await workbench.checkpointFor(current);
+      if (checkpoint) onProgress?.({ checkpoint });
+      const journal = {
+        before: (toolId, path) => workbench.journal.before(conversation.id, toolId, path),
+        after: (toolId) => workbench.journal.after(conversation.id, toolId),
+      };
       return runAgentTurn({
         agent: engine,
         messages,
         systemPrompt,
         onDelta,
         onTool,
+        onProgress,
+        plan,
         signal,
-        workspace: { ...ws, resumeId: sessions[agent.ref] || null },
+        workspace: { ...ws, resumeId: sessions[agent.ref] || null, journal },
         onSession: (sessionId) => chatStore.setSession(conversation.id, agent.ref, sessionId),
         authorize: ({ toolName, summary, risk, reason }) =>
           approvalGate.request({
@@ -372,8 +396,57 @@ export async function createNodeWeareHost({
           }),
       });
     }
-    return runProviderTurn({ agent: engine, messages, systemPrompt, onDelta, signal });
+    return runAgentTurn({ agent: engine, messages, systemPrompt, onDelta, signal, plan });
   }
+
+  /** The project folder a conversation works in: its task folder, or the folder of the role it talks to. */
+  function folderOf(conv) {
+    if (conv?.workspace?.cwd) return conv.workspace.cwd;
+    if (conv?.kind === 'group') return null;
+    const agent = conv?.members?.[0] ? resolveAgent(conv.members[0].ref) : null;
+    return agent?.persona?.folder || null;
+  }
+
+  /** Who answers in a one-to-one chat or task (groups have no single engine). */
+  function engineFor(conv) {
+    if (!conv || conv.kind === 'group' || !conv.members?.[0]) return null;
+    const agent = resolveAgent(conv.members[0].ref);
+    if (!agent || agent.origin !== 'local') return null;
+    try {
+      return engineOf(agent);
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------- Quota: continue when it comes back ----------
+  const limitResume = createLimitResume({
+    enabled: () => settings.get('threads.resumeAfterLimit'),
+    lastMessageId: (id) => chatStore.listMessages(id, 1).at(-1)?.id || null,
+    isBusy: (id) => groupRouter.listBusy().includes(id),
+    resume: (id) => ctx.sendMessage(id, { content: '继续', auto: true }),
+  });
+
+  /** Schedule "继续" for a quota stop and record when on the message, so the banner tells the truth. */
+  function armLimitResume(conversationId, messageId, rateLimit) {
+    const at = limitResume.schedule({ conversationId, messageId, resetsAt: rateLimit?.resetsAt });
+    const meta = chatStore.getMessage(messageId)?.meta || {};
+    if ((meta.rateLimit?.autoResumeAt ?? null) === at) return;
+    const updated = chatStore.updateMessage(messageId, { meta: { ...meta, rateLimit: { ...rateLimit, autoResumeAt: at } } });
+    if (updated) broadcast({ type: 'message.updated', message: updated });
+  }
+
+  // Timers don't survive a restart: re-arm every conversation still waiting on a quota stop.
+  for (const conv of chatStore.listConversations()) {
+    const last = chatStore.listMessages(conv.id, 1).at(-1);
+    if (last?.status === 'error' && last.meta?.rateLimit?.status === 'rejected' && last.meta.rateLimit.autoResumeAt) {
+      armLimitResume(conv.id, last.id, last.meta.rateLimit);
+    }
+  }
+
+  const attachments = new AttachmentStore(join(getDataDir(), 'attachments'));
+  // v4.2 right-hand panels: terminal, files, undo, checkpoints, branches / push / PR (local only).
+  const workbench = createWorkbench({ chatStore, groupRouter, broadcast, dataDir: getDataDir(), folderOf });
 
   // ---------- Phone bridge ----------
   const setAwayMode = (enabled) => {
@@ -382,7 +455,14 @@ export async function createNodeWeareHost({
     remoteManager.hostClient?.sendEncrypted({ kind: 'away.mode', enabled, ts: Date.now() }).catch(() => {});
     return enabled;
   };
+  liveFeed = createLiveFeed({
+    chatStore,
+    groupRouter,
+    enabled: () => settings.get('devices.phoneLiveView'),
+    send: (payload) => remoteManager.hostClient?.sendEncrypted(payload, { ephemeral: true }),
+  });
   const mobileBridge = createMobileBridge({
+    liveFeed,
     approvalStore,
     approvalGate,
     broadcast,
@@ -429,13 +509,74 @@ export async function createNodeWeareHost({
       qrDataUrl: qrCache.dataUrl,
       awayMode: Boolean(profile.awayMode),
       tunnel: Boolean(tunnel),
+      homeDir: os.homedir(),
     };
+  }
+
+  /**
+   * What rides along with a message: attached files, @file references, the expanded text of a slash
+   * command (for agents that don't expand commands themselves), plan mode, and whether it was sent
+   * automatically (quota came back).
+   */
+  function composeMessageMeta(conv, input) {
+    const content = String(input.content || '').trim();
+    const meta = {};
+    const atts = attachments.resolve(conv.id, input.attachments);
+    if (atts.length) meta.attachments = atts;
+    const folder = folderOf(conv);
+    const refs = folder ? resolveFileRefs(folder, content) : [];
+    if (refs.length) meta.refs = refs;
+    const engine = engineFor(conv);
+    if (engine && content.startsWith('/')) {
+      const native = engine.provider === 'claude' && Boolean(folder);
+      const hit = expandCommand(content, listCommands(engine.provider, folder), { native });
+      if (hit) {
+        meta.command = hit.name;
+        if (hit.prompt) meta.prompt = hit.prompt;
+      }
+    }
+    if (input.plan === true) meta.plan = true;
+    if (input.auto === true) meta.auto = true;
+    return Object.keys(meta).length ? meta : null;
   }
 
   const ctx = {
     chatStore,
     groupRouter,
     approvalGate,
+
+    // ---------- Composer helpers: attachments, @files, / commands ----------
+    saveAttachment(input) {
+      const conv = chatStore.getConversation(String(input.conversationId || ''));
+      if (!conv) throw new HttpError(404, 'Conversation not found.');
+      try {
+        const { conversationId: _c, createdAt: _t, ...pub } = attachments.save({ conversationId: conv.id, name: input.name, mime: input.mime, data: input.data });
+        return pub;
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+    },
+    attachmentFile: (id) => attachments.get(id),
+    deleteAttachment(id) {
+      attachments.remove(id);
+    },
+    searchFiles(id, query) {
+      const conv = chatStore.getConversation(id);
+      if (!conv) throw new HttpError(404, 'Conversation not found.');
+      const folder = folderOf(conv);
+      return { folder, files: folder ? searchFiles(folder, query) : [] };
+    },
+    commands(id) {
+      const conv = chatStore.getConversation(id);
+      if (!conv) throw new HttpError(404, 'Conversation not found.');
+      const engine = engineFor(conv);
+      const folder = folderOf(conv);
+      return {
+        provider: engine?.provider || null,
+        session: Boolean(engine && folder && canWorkInFolder(engine)),
+        commands: engine ? listCommands(engine.provider, folder).map(({ path: _p, ...pub }) => pub) : [],
+      };
+    },
 
     async snapshot() {
       return {
@@ -563,12 +704,12 @@ export async function createNodeWeareHost({
     async deletePersona(id) {
       if (!personas.get(id)) throw new HttpError(404, 'Role not found.');
       const ref = `local:persona:${id}`;
-      // Its one-to-one chat goes with it; groups and tasks keep their history and show it as unavailable.
-      const dmId = `dm_${ref}`;
-      if (chatStore.getConversation(dmId)) {
-        groupRouter.stop(dmId);
-        chatStore.deleteConversation(dmId);
-        broadcast({ type: 'conversation.deleted', id: dmId });
+      // Its one-to-one chats go with it; groups and tasks keep their history and show it as unavailable.
+      for (const conv of chatStore.listConversations()) {
+        if (conv.kind !== 'dm' || conv.members[0]?.ref !== ref) continue;
+        groupRouter.stop(conv.id);
+        chatStore.deleteConversation(conv.id);
+        broadcast({ type: 'conversation.deleted', id: conv.id });
       }
       personas.remove(id);
       return publishAgents();
@@ -577,18 +718,25 @@ export async function createNodeWeareHost({
     // ---------- Workspaces & tasks (T3 Code threads / Orca worktrees) ----------
     inspectWorkspace: (path) => inspectFolder(path),
 
-    async createTask({ name, agentRef, cwd, isolate, permissionMode, model, effort }) {
+    /**
+     * A new conversation always works somewhere: a project folder, or (`computer: true`, the default
+     * when no folder is picked) "this computer" — the user's home folder, in place, no worktree.
+     */
+    async createTask({ name, agentRef, cwd, computer, isolate, permissionMode, model, effort }) {
       const agent = resolveAgent(String(agentRef || settings.get('agents.defaultAgent') || ''));
       if (!agent || agent.origin !== 'local') throw new HttpError(404, 'Pick a local agent.');
-      if (!supportsSessions(agent)) throw new HttpError(400, `${agent.name} cannot work in a folder yet; use chat instead.`);
+      if (!canWorkInFolder(engineOf(agent))) throw new HttpError(400, `${agent.name} cannot work on this computer; pick Claude Code, Codex or a role built on them.`);
       if (agent.authStatus !== 'ready') throw new HttpError(400, `"${agent.name}" needs sign-in first.`);
-      const info = await inspectFolder(cwd);
+      const onComputer = computer === true || !String(cwd || '').trim();
+      const info = await inspectFolder(onComputer ? os.homedir() : cwd);
       if (!info.exists) throw new HttpError(400, 'That folder does not exist.');
-      const useIsolation = isolate === undefined ? Boolean(settings.get('workspace.isolateByDefault') && info.isGit && info.hasCommits) : Boolean(isolate);
+      const useIsolation = onComputer
+        ? false
+        : isolate === undefined ? Boolean(settings.get('workspace.isolateByDefault') && info.isGit && info.hasCommits) : Boolean(isolate);
       // No title given: name it after the folder for now and let the first message title it (Settings -> auto title).
       const autoTitle = !String(name || '').trim() && settings.get('agents.autoTitle');
-      const taskName = String(name || '').trim() || basename(info.path) || 'Task';
-      let workspace = { cwd: info.path, root: info.path, isGit: info.isGit, branch: info.branch || null, isolated: false };
+      const taskName = String(name || '').trim() || (onComputer ? 'This computer' : basename(info.path)) || 'Task';
+      let workspace = { cwd: info.path, root: info.path, isGit: info.isGit, branch: info.branch || null, isolated: false, ...(onComputer ? { computer: true } : {}) };
       if (useIsolation) {
         if (!info.isGit) throw new HttpError(400, 'Only git repositories can be isolated in a worktree.');
         try {
@@ -617,8 +765,10 @@ export async function createNodeWeareHost({
       } catch (err) {
         throw new HttpError(400, err.message);
       }
-      const recent = [info.path, ...(profile.recentFolders || []).filter((p) => p !== info.path)].slice(0, MAX_RECENT_FOLDERS);
-      patchProfile({ recentFolders: recent });
+      if (!onComputer) {
+        const recent = [info.path, ...(profile.recentFolders || []).filter((p) => p !== info.path)].slice(0, MAX_RECENT_FOLDERS);
+        patchProfile({ recentFolders: recent });
+      }
       broadcast({ type: 'conversation.updated', conversation });
       return conversation;
     },
@@ -768,10 +918,11 @@ export async function createNodeWeareHost({
       return { remotePeers: remoteManager.listConnectedRemotePeers() };
     },
 
-    async openDm(agentRef) {
+    /** The standing chat with an agent, or (fresh) a brand-new one titled from its first message. */
+    async openDm(agentRef, { fresh = false } = {}) {
       const agent = resolveAgent(agentRef);
       if (!agent) throw new HttpError(404, 'Agent not found.');
-      const conversation = chatStore.getOrCreateDm(agent);
+      const conversation = fresh ? chatStore.createChat(agent) : chatStore.getOrCreateDm(agent);
       broadcast({ type: 'conversation.updated', conversation });
       return conversation;
     },
@@ -822,6 +973,9 @@ export async function createNodeWeareHost({
       let worktree = null;
       if (conv?.workspace?.isolated && settings.get('workspace.cleanupOnDelete')) worktree = await removeWorktreeIfClean({ repoRoot: conv.workspace.root, path: conv.workspace.cwd });
       chatStore.deleteConversation(id);
+      limitResume.cancel(id);
+      attachments.removeForConversation(id);
+      workbench.removeForConversation(id);
       broadcast({ type: 'conversation.deleted', id });
       return { worktree };
     },
@@ -832,9 +986,20 @@ export async function createNodeWeareHost({
       if (!conv) throw new HttpError(404, 'Conversation not found.');
       if (groupRouter.listBusy().includes(conversationId)) throw new HttpError(409, 'Agents are still replying. Stop them first.');
       if (!String(input.content || '').trim()) throw new HttpError(400, 'Message cannot be empty.');
-      if (conv.workspace?.autoTitle) {
-        const { autoTitle, ...workspace } = conv.workspace;
-        chatStore.setWorkspace(conversationId, workspace);
+      let meta;
+      try {
+        meta = composeMessageMeta(conv, input);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      // The user spoke: a pending "continue when quota is back" is no longer wanted.
+      if (!input.auto) limitResume.cancel(conversationId);
+      if (conv.workspace?.autoTitle || conv.autoTitle) {
+        if (conv.workspace?.autoTitle) {
+          const { autoTitle, ...workspace } = conv.workspace;
+          chatStore.setWorkspace(conversationId, workspace);
+        }
+        chatStore.clearAutoTitle(conversationId);
         const conversation = chatStore.updateConversation(conversationId, { name: titleFrom(input.content) || conv.name });
         broadcast({ type: 'conversation.updated', conversation });
       }
@@ -843,6 +1008,7 @@ export async function createNodeWeareHost({
         content: input.content,
         senderName: getAccount()?.name || 'You',
         replyToId: input.replyToId || null,
+        meta,
       });
       // HTTP returns right away; progress streams over SSE.
       run.catch((err) => broadcast({ type: 'error', conversationId, error: err?.message || String(err) }));
@@ -851,7 +1017,7 @@ export async function createNodeWeareHost({
   };
 
   // ---------- Listeners ----------
-  const dispatch = createRouter(buildRoutes(ctx), { onEvents: (req, res) => events.attach(req, res) });
+  const dispatch = createRouter([...buildRoutes(ctx), ...buildWorkbenchRoutes(workbench.methods)], { onEvents: (req, res) => events.attach(req, res) });
   const apiHandler = (req, res, url) => {
     guardAdminRequest(req);
     return dispatch(req, res, url, sendJson);
@@ -922,6 +1088,8 @@ export async function createNodeWeareHost({
     getPairUrl: pairUrl,
     async stop() {
       approvalGate.close();
+      limitResume.clear();
+      workbench.close();
       await Promise.all([mobileBridge.clear(), groupRouter.stopAll(), remoteManager.close()]);
       approvalStore.cancelUnfinished('Host shut down; unfinished operation canceled');
       events.close();

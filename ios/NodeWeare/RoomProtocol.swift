@@ -100,20 +100,25 @@ struct RoomCipher {
         key = SymmetricKey(data: bytes)
         auth = Data(HMAC<SHA256>.authenticationCode(for: Data("nw:room-auth:v1".utf8), using: key).prefix(16)).hex
     }
+    /// Liveness and live-view frames are forwarded by the relay but never kept in its replay history.
+    static func ephemeral(_ kind: String) -> Bool {
+        ["sync.request", "presence"].contains(kind) || kind.hasPrefix("live.")
+    }
     private func aad(_ sender: String, _ role: String, _ id: String) -> Data {
         Data("nw:v1:\(pairing.roomID):\(sender):\(role):\(id)".utf8)
     }
     func encode(_ payload: [String: Any], sender: String) throws -> Data {
         var body = payload
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        if body["kind"] as? String == "chat.turn.request" { body["sentAt"] = now }
+        // Actions carry an authenticated send time so the computer refuses stale replays.
+        if body["kind"] as? String == "live.stop" { body["sentAt"] = now }
         let id = UUID().uuidString.lowercased()
         let plain = try JSONSerialization.data(withJSONObject: body)
         let box = try AES.GCM.seal(plain, using: key, authenticating: aad(sender, "mobile", id))
         let frame = Envelope(v: 1, type: "cipher", roomId: pairing.roomID, auth: auth,
                              msgId: id, senderId: sender, senderRole: "mobile", ts: now,
                              iv: Data(box.nonce).base64URL, ct: (box.ciphertext + box.tag).base64URL,
-                             eph: ["sync.request", "presence"].contains(body["kind"] as? String ?? "") ? 1 : nil)
+                             eph: Self.ephemeral(body["kind"] as? String ?? "") ? 1 : nil)
         let data = try JSONEncoder().encode(frame)
         guard data.count <= 65_536 else { throw RoomError.tooLarge }
         return data

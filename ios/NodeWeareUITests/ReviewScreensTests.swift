@@ -81,28 +81,32 @@ final class ReviewScreensTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已同步"].waitForExistence(timeout: 25))
         capture("06-connected-device", in: app)
 
-        // 5. Horizontal swipe from Tab 1 (设备) -> Tab 2 (Agent)
+        // 5. Horizontal swipe from Tab 1 (设备) -> Tab 2 (Agent): the computer's conversations, live
         app.swipeLeft()
-        let agent = app.descendants(matching: .any)["agent-fixture-sim"].firstMatch
-        if !waitForHittable(agent, timeout: 4) {
+        let row = app.descendants(matching: .any)["live-conv-demo"].firstMatch
+        if !waitForHittable(row, timeout: 4) {
             tabAgents.tap()
         }
-        XCTAssertTrue(waitForHittable(agent, timeout: 10), "Shared agent row did not appear")
+        XCTAssertTrue(waitForHittable(row, timeout: 12), "Live conversation row did not appear")
+        XCTAssertTrue(app.staticTexts["Tidy the demo folder"].exists, "Conversation title missing")
         usleep(450_000)
-        capture("07-agents-wechat-list", in: app)
+        capture("07-live-list", in: app)
 
-        // 6. QQ/WeChat style chat screen + send message + verify reply bubble
-        agent.tap()
-        let composer = app.descendants(matching: .any)["chat-input"].firstMatch
-        XCTAssertTrue(waitForHittable(composer, timeout: 8))
-        composer.tap()
-        composer.typeText("Summarize the demo.")
-        let sendButton = app.buttons["发送"].firstMatch
-        XCTAssertTrue(waitForHittable(sendButton, timeout: 6), "Send button was obscured by keyboard")
-        sendButton.tap()
-        XCTAssertTrue(app.staticTexts["Fixture reply: Native E2EE chat is working."].waitForExistence(timeout: 20))
+        // 6. Watch that conversation: to-dos, steps and the streaming reply; then stop it from the phone
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Fixture reply: live view is working."].waitForExistence(timeout: 15), "Live reply missing")
+        XCTAssertTrue(app.staticTexts["Grouping files by type"].waitForExistence(timeout: 5), "Live to-do missing")
         usleep(450_000)
-        capture("08-chat-bubbles", in: app)
+        capture("08-live-thread", in: app)
+        let stop = app.buttons["live-stop"].firstMatch
+        XCTAssertTrue(waitForHittable(stop, timeout: 6), "Stop button missing while the agent works")
+        stop.tap()
+        let confirm = app.buttons["确认停止"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Stop confirmation did not appear")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["已停止"].waitForExistence(timeout: 12), "Stop did not reach the computer")
+        usleep(300_000)
+        capture("08b-live-stopped", in: app)
 
         let back = app.navigationBars.buttons.element(boundBy: 0)
         if back.exists && back.isHittable { back.tap() }

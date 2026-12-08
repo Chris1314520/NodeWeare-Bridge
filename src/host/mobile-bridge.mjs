@@ -1,13 +1,14 @@
 /**
  * Bridges the host's own E2EE room with paired phones:
- * sync snapshots, approval decisions, away-mode toggles, and phone-dispatched tasks.
+ * sync snapshots, approval decisions, away-mode toggles, phone-dispatched tasks, and the live view
+ * of agent work (live.*, handled by host/live-feed.mjs).
  * (Phone chat turns are served by RemotePeerManager, exactly like a remote PC.)
  */
 import { classifyRisk } from '../risk.mjs';
 import { isStaleAction } from '../protocol.mjs';
 import { canShareRemoteAgent, boundedReply } from '../orchestrator/remote-manager.mjs';
 
-export function createMobileBridge({ approvalStore, approvalGate, broadcast, getProfile, setAwayMode, getLocalAgents, runAgentTurn }) {
+export function createMobileBridge({ approvalStore, approvalGate, broadcast, getProfile, setAwayMode, getLocalAgents, runAgentTurn, liveFeed = null }) {
   /** @type {Map<string, object>} MCP / CLI agents that announced presence in the room */
   const observedPeers = new Map();
   const tasks = new Map();
@@ -170,6 +171,8 @@ export function createMobileBridge({ approvalStore, approvalGate, broadcast, get
               break;
             }
             default:
+              // live.stop is an action: refuse a stale replay, like task.submit.
+              if (liveFeed && !isStaleAction(payload, envelope)) await liveFeed.handle(payload, envelope);
               break;
           }
         } catch {
@@ -179,6 +182,7 @@ export function createMobileBridge({ approvalStore, approvalGate, broadcast, get
     },
     async clear() {
       activeClient = null;
+      liveFeed?.clear();
       for (const task of tasks.values()) task.controller.abort();
       observedPeers.clear();
       await Promise.allSettled([...operations]);

@@ -20,7 +20,7 @@ struct RootView: View {
     @State private var selectedTab: AppTab = .devices
     @State private var scrollID: AppTab? = .devices
     @State private var pageProgress: CGFloat = 0
-    @State private var agentsPath: [SharedAgent] = []
+    @State private var agentsPath: [LiveConversation] = []
     @State private var quickPairing = false
 
     private var pendingApprovals: Int {
@@ -53,7 +53,7 @@ struct RootView: View {
                             .id(AppTab.devices)
 
                             horizontalPage(.agents, width: geo.size.width, height: geo.size.height) {
-                                AgentsView(path: $agentsPath) {
+                                LiveView(path: $agentsPath) {
                                     selectTab(.devices)
                                 }
                             }
@@ -107,8 +107,8 @@ struct RootView: View {
                 .coordinateSpace(name: "RootPagerViewport")
             }
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: SharedAgent.self) { agent in
-                ChatView(agent: agent, roomID: workspace.selected?.id ?? "")
+            .navigationDestination(for: LiveConversation.self) { conversation in
+                LiveThreadView(conversation: conversation)
             }
         }
         .onChange(of: workspace.selected?.id) { _, _ in

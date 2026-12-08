@@ -64,14 +64,15 @@ export function AgentProfile({
       </Card>
 
       <div className="profile-actions">
-        {!hideMessage && (
-          <Button variant="primary" disabled={agent.origin === 'local' && !ready} onClick={async () => (await actions.openAgent(agent)) && onOpened?.()}>
-            <MessageCircle size={15} strokeWidth={2} />
-            {t.sendMessage}
-          </Button>
-        )}
-        {coding && ready && (
-          <Button onClick={() => openNewTask(agent.ref)}>
+        {/* No chat-only conversations any more: an agent is always put to work, on this computer or in a project. */}
+        {!hideMessage && coding && ready && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              openNewTask(agent.ref);
+              onOpened?.();
+            }}
+          >
             <ListChecks size={15} strokeWidth={2} />
             {t.newTaskWith}
           </Button>

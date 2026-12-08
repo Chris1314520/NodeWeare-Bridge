@@ -16,7 +16,7 @@ function overall(tools: ToolCall[]): ToolCall['status'] {
   return 'done';
 }
 
-export function ToolCapsule({ tools }: { tools: ToolCall[] }) {
+export function ToolCapsule({ tools, conversationId }: { tools: ToolCall[]; conversationId?: string }) {
   const { t, settings } = useStore();
   const [open, setOpen] = useState(settings['chat.toolDisplay'] === 'expanded');
   if (!tools.length) return null;
@@ -34,7 +34,7 @@ export function ToolCapsule({ tools }: { tools: ToolCall[] }) {
         </span>
         <ChevronDown size={14} strokeWidth={2} className="capsule-caret" />
       </button>
-      {open && <ToolTimeline tools={tools} />}
+      {open && <ToolTimeline tools={tools} conversationId={conversationId} />}
     </div>
   );
 }

@@ -10,6 +10,8 @@
  * 5) `auto`        (自动选人): the lead picks the ONE member best suited to answer, and that member answers.
  *
  * Quoting a message (replyToId) gives every agent the quoted text as context.
+ * A message may carry attachments, @file references, an expanded slash command and plan mode (meta).
+ * Agent replies carry their progress in meta: tools, todos, subagents, compactions, rateLimit, plan.
  */
 import { classifyRisk } from '../risk.mjs';
 import { createDeltaCoalescer } from '../util/coalesce.mjs';
@@ -39,16 +41,18 @@ export class GroupRouter {
    *   requestApprovalGate?: (args: { conversationId: string, agentMember: object, prompt: string, risk: object }) => Promise<{ approved: boolean, note?: string, approvalId?: string }>,
    *   skipPromptGate?: (conv: object, member: object) => boolean,
    *   pickResponder?: (args: { conv: object, lead: object, members: object[], message: object, signal: AbortSignal }) => Promise<{ ref: string, reason?: string, how?: string }>,
+   *   onRateLimited?: (hit: { conversationId: string, messageId: string, rateLimit: object }) => void,
    *   onEvent?: (evt: object) => void
    * }} deps
    */
-  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, skipPromptGate = () => false, pickResponder = null, onEvent = () => {} }) {
+  constructor({ chatStore, executeAgentTurn, requestApprovalGate = null, skipPromptGate = () => false, pickResponder = null, onRateLimited = () => {}, onEvent = () => {} }) {
     this.chatStore = chatStore;
     this.executeAgentTurn = executeAgentTurn;
     this.requestApprovalGate = requestApprovalGate;
     // Agents whose every tool call passes the redline (Claude sessions) don't need the coarse prompt gate.
     this.skipPromptGate = skipPromptGate;
     this.pickResponder = pickResponder;
+    this.onRateLimited = onRateLimited;
     this.onEvent = onEvent;
     /** conversationId -> controller and completion of the run currently in flight */
     this.runs = new Map();
@@ -95,7 +99,11 @@ export class GroupRouter {
     return updated;
   }
 
-  async handleUserMessage({ conversationId, content, senderName = 'You', replyToId = null }) {
+  /**
+   * @param {{ conversationId: string, content: string, senderName?: string, replyToId?: string|null,
+   *           meta?: { attachments?: object[], refs?: string[], plan?: boolean, prompt?: string, command?: string, auto?: boolean } | null }} input
+   */
+  async handleUserMessage({ conversationId, content, senderName = 'You', replyToId = null, meta = null }) {
     const conv = this.chatStore.getConversation(conversationId);
     if (!conv) throw new Error('Conversation not found.');
     const trimmed = String(content || '').trim();
@@ -114,6 +122,7 @@ export class GroupRouter {
       replyToId: validQuote?.id || null,
       content: trimmed,
       status: 'done',
+      meta: meta && Object.keys(meta).length ? meta : null,
     });
     this._emit('message.created', humanMsg);
 
@@ -123,7 +132,7 @@ export class GroupRouter {
     this.runs.set(conversationId, { controller, done });
     this.onEvent({ type: 'conversation.busy', conversationId, busy: true });
     try {
-      const systemHint = await this._route(conv, humanMsg, validQuote, controller.signal);
+      const systemHint = await this._route(conv, humanMsg, validQuote, controller.signal, Boolean(meta?.plan));
       return systemHint ? { humanMsg, systemHint } : { humanMsg };
     } finally {
       this.runs.delete(conversationId);
@@ -132,8 +141,8 @@ export class GroupRouter {
     }
   }
 
-  async _route(conv, humanMsg, quoted, signal) {
-    const ctx = { conv, signal };
+  async _route(conv, humanMsg, quoted, signal, plan = false) {
+    const ctx = { conv, signal, plan };
     if (conv.kind === 'dm' || conv.kind === 'task') {
       const target = conv.members[0];
       if (target) await this._turn(ctx, { member: target, trigger: humanMsg });
@@ -275,7 +284,7 @@ export class GroupRouter {
   }
 
   /** One agent reply: redline gate (if needed) -> placeholder -> streamed content. */
-  async _turn({ conv, signal }, { member, trigger, hopCount = 0, systemPrompt = '', meta = null }) {
+  async _turn({ conv, signal, plan = false }, { member, trigger, hopCount = 0, systemPrompt = '', meta = null }) {
     if (signal.aborted) return null;
     const risk = classifyRisk({ command: trigger.content, action: trigger.content });
     const gated =
@@ -306,7 +315,7 @@ export class GroupRouter {
       }
       this._patch(placeholder.id, { content: '', status: 'streaming', approvalId: decision.approvalId || null });
     }
-    return this._stream({ conv, member, messageId: placeholder.id, systemPrompt, signal, baseMeta: meta });
+    return this._stream({ conv, member, messageId: placeholder.id, systemPrompt, signal, baseMeta: meta, plan });
   }
 
   /** Transcript as the agent sees it: its own replies as assistant turns, everyone else as named user turns. */
@@ -321,15 +330,18 @@ export class GroupRouter {
           const quoted = byId.get(m.replyToId) || this.chatStore.getMessage(m.replyToId);
           if (quoted?.content) content = `${quoteBlock(quoted)}\n\n${content}`;
         }
+        if (m.senderType === 'human' && m.meta?.prompt) content = m.meta.prompt; // an expanded slash command
         return {
           role: m.senderType === 'human' ? 'user' : m.senderRef === member.ref ? 'assistant' : 'user',
           name: m.senderName,
           content,
+          ...(m.meta?.attachments?.length ? { attachments: m.meta.attachments } : {}),
+          ...(m.meta?.refs?.length ? { refs: m.meta.refs } : {}),
         };
       });
   }
 
-  async _stream({ conv, member, messageId, systemPrompt, signal, baseMeta = null }) {
+  async _stream({ conv, member, messageId, systemPrompt, signal, baseMeta = null, plan = false }) {
     const history = this._history(conv, member, messageId);
 
     let acc = '';
@@ -337,8 +349,12 @@ export class GroupRouter {
       this.onEvent({ type: 'message.delta', messageId, conversationId: conv.id, delta });
     }, DELTA_FLUSH_MS);
 
-    // Tool timeline (Bash / Edit / Read ...) for session agents, persisted on the message as meta.tools.
+    // Tool timeline (Bash / Edit / Read ...) for session agents, persisted on the message as meta.tools,
+    // and the rest of the turn's progress (to-dos, sub-agents, compactions, quota) beside it.
     const tools = [];
+    /** @type {{ todos?: object[], subagents?: object[], compactions?: object[], rateLimit?: object }} */
+    const progress = {};
+    const liveMeta = () => ({ ...(baseMeta || {}), ...(tools.length ? { tools } : {}), ...progress });
     const onTool = (tool) => {
       if (!tool?.id) return;
       const idx = tools.findIndex((t) => t.id === tool.id);
@@ -346,13 +362,27 @@ export class GroupRouter {
       if (idx === -1) tools.push(next);
       else tools[idx] = next;
       if (tools.length > 200) tools.shift();
-      this.chatStore.updateMessage(messageId, { meta: { ...(baseMeta || {}), tools } });
+      this.chatStore.updateMessage(messageId, { meta: liveMeta() });
       this.onEvent({ type: 'message.tool', messageId, conversationId: conv.id, tool: next });
+    };
+    const onProgress = (p) => {
+      if (!p || typeof p !== 'object') return;
+      if (Array.isArray(p.todos)) progress.todos = p.todos;
+      if (p.subagent?.id) {
+        const list = progress.subagents || [];
+        const idx = list.findIndex((a) => a.id === p.subagent.id);
+        progress.subagents = idx === -1 ? [...list, p.subagent].slice(-20) : list.map((a, i) => (i === idx ? { ...a, ...p.subagent } : a));
+      }
+      if (p.compact) progress.compactions = [...(progress.compactions || []), p.compact].slice(-5);
+      if (p.rateLimit) progress.rateLimit = p.rateLimit;
+      if (p.checkpoint) progress.checkpoint = p.checkpoint;
+      this.chatStore.updateMessage(messageId, { meta: liveMeta() });
+      this.onEvent({ type: 'message.progress', messageId, conversationId: conv.id, progress: { ...progress } });
     };
 
     const finish = (patch) => {
       deltas.flush();
-      const meta = { ...(baseMeta || {}), ...(patch.meta || {}), ...(tools.length ? { tools } : {}) };
+      const meta = { ...liveMeta(), ...(patch.meta || {}), ...(plan && patch.status === 'done' ? { plan: true } : {}) };
       return this._patch(messageId, { ...patch, meta: Object.keys(meta).length ? meta : null });
     };
 
@@ -365,7 +395,9 @@ export class GroupRouter {
         messages: history,
         systemPrompt,
         signal,
+        plan,
         onTool,
+        onProgress,
         onDelta: (chunk) => {
           acc += chunk;
           deltas.push(chunk);
@@ -380,6 +412,13 @@ export class GroupRouter {
     } catch (err) {
       const message = err?.message || String(err);
       if (signal.aborted || ABORTED_RE.test(message)) return finish({ content: acc, status: 'stopped' });
+      if (err?.rateLimit) {
+        // Quota hit: no error text in the bubble, the banner explains it and may continue later.
+        progress.rateLimit = err.rateLimit;
+        const done = finish({ content: acc, status: 'error' });
+        this.onRateLimited({ conversationId: conv.id, messageId, rateLimit: err.rateLimit });
+        return done;
+      }
       return finish({ content: acc ? `${acc}\n\nError: ${message}` : `Error: ${message}`, status: 'error' });
     }
   }

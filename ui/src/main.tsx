@@ -10,6 +10,9 @@ import './styles/shell.css';
 import './styles/ios.css';
 import './styles/chat.css';
 import './styles/agent.css';
+import './styles/sidebar.css';
+import './styles/process.css';
+import './styles/workbench.css';
 import './styles/motion.css';
 
 createRoot(document.getElementById('root')!).render(

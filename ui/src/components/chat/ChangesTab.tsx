@@ -9,6 +9,8 @@ import { api } from '../../lib/api';
 import type { ChangedFile, Conversation } from '../../types';
 import { Button, IconButton } from '../primitives';
 import { DiffView } from './DiffView';
+import { GitBar } from './panels/GitBar';
+import { useHostEvent } from '../../lib/host-events';
 
 /** Expanding every file at once would fetch every diff; past this many, files start collapsed. */
 const AUTO_EXPAND_LIMIT = 8;
@@ -69,6 +71,8 @@ export function ChangesTab({ conv }: { conv: Conversation }) {
     refresh();
   }, [refresh, busy, settings['diff.ignoreWhitespace']]);
 
+  useHostEvent(['workspace.changed'], (evt) => evt.conversationId === conv.id && refresh());
+
   const commit = async () => {
     setCommitting(true);
     const res = await actions.commit(conv.id, message.trim());
@@ -86,6 +90,7 @@ export function ChangesTab({ conv }: { conv: Conversation }) {
 
   return (
     <div className="changes-tab">
+      {ws?.isGit && <GitBar conv={conv} busy={busy} />}
       <div className="changes-bar">
         <span className="mono changes-where" title={ws?.cwd}>
           {ws?.branch || ws?.cwd}

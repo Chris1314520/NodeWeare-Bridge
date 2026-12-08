@@ -18,8 +18,8 @@ struct MeView: View {
         workspace.activity.filter { $0.kind == "approval" && $0.state == "pending" }.count
     }
 
-    private var totalMessages: Int {
-        workspace.threads.values.reduce(0) { $0 + $1.count }
+    private var workingCount: Int {
+        workspace.live.filter(\.busy).count
     }
 
     var body: some View {
@@ -121,9 +121,9 @@ struct MeView: View {
             ) { onJumpTab(.devices) }
 
             metricTile(
-                title: lang.t("共享 Agent", jp: "共有 Agent", en: "Agents"),
-                value: "\(workspace.agents.count)",
-                icon: "bubble.left.and.bubble.right.fill",
+                title: lang.t("在干活的 Agent", jp: "作業中の Agent", en: "Working agents"),
+                value: "\(workingCount)",
+                icon: "waveform.path.ecg",
                 tint: palette.online,
                 palette: palette
             ) { onJumpTab(.agents) }
@@ -209,10 +209,10 @@ struct MeView: View {
                 Divider().overlay(palette.hairline).padding(.leading, 62)
 
                 actionRow(
-                    icon: "message.fill",
+                    icon: "list.bullet.rectangle.fill",
                     iconBg: palette.online,
-                    title: lang.t("本次运行消息数", jp: "セッション内メッセージ", en: "Session Messages"),
-                    trailing: lang.t("\(totalMessages) 条", jp: "\(totalMessages) 件", en: "\(totalMessages)"),
+                    title: lang.t("电脑上的对话", jp: "PC の会話", en: "Conversations"),
+                    trailing: lang.t("\(workspace.live.count) 个", jp: "\(workspace.live.count) 件", en: "\(workspace.live.count)"),
                     palette: palette
                 ) { onJumpTab(.agents) }
 

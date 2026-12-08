@@ -3,28 +3,32 @@
  *
  * Codex's non-interactive mode cannot pause for per-command approval, so permission modes map to
  * Codex's own OS sandbox instead, and the redline is enforced on the prompt before the turn starts:
- *   supervised -> read-only     edits/full -> workspace-write     remote callers -> read-only
+ *   supervised -> read-only     edits/full -> workspace-write     remote callers / plan mode -> read-only
  */
 import { spawn } from 'node:child_process';
 import { killProcessTree, resolveSpawnTarget } from '../providers/runner.mjs';
+import { PLAN_INSTRUCTIONS } from './plan-mode.mjs';
 import { normalizeMode } from './policy.mjs';
+import { RateLimitError, codexLimitFromMessage, createTodoTracker } from './progress.mjs';
 
 const MAX_TOOL_OUTPUT = 1200;
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 
-export function codexSandbox(mode, readOnly) {
-  if (readOnly) return 'read-only';
+export function codexSandbox(mode, readOnly, plan = false) {
+  if (readOnly || plan) return 'read-only';
   return normalizeMode(mode) === 'supervised' ? 'read-only' : 'workspace-write';
 }
 
 /** Codex has no "max"; its top reasoning level is xhigh. */
 const CODEX_EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'xhigh' };
 
-export function codexArgs({ cwd, sandbox, resumeId, model = '', effort = '' }) {
+export function codexArgs({ cwd, sandbox, resumeId, model = '', effort = '', images = [] }) {
   const safeModel = String(model || '').replace(/[^A-Za-z0-9._:\-[\]/]/g, '').replace(/^-+/, '');
   return [
     'exec',
     '--json',
+    // `--image=<path>` binds exactly one value, so it can never swallow the next argument.
+    ...images.map((p) => `--image=${p}`),
     '--skip-git-repo-check',
     '-s',
     sandbox,
@@ -46,6 +50,9 @@ export function mapCodexEvent(ev) {
   if (ev.type === 'thread.started' && ev.thread_id) return { sessionId: ev.thread_id };
   if (ev.type === 'turn.completed') return { usage: ev.usage || null };
   if (ev.type === 'turn.failed') return { error: ev.error?.message || 'Codex turn failed.' };
+  if (ev.type === 'item.started' || ev.type === 'item.updated' || ev.type === 'item.completed') {
+    if (ev.item?.type === 'todo_list') return { todos: Array.isArray(ev.item.items) ? ev.item.items : [] };
+  }
   if (ev.type === 'error') return { error: ev.message || 'Codex error.' };
   if (ev.type !== 'item.started' && ev.type !== 'item.updated' && ev.type !== 'item.completed') return {};
 
@@ -106,11 +113,14 @@ export function runCodexSession({
   readOnly = false,
   model = '',
   effort = '',
+  plan = false,
+  images = [],
   signal,
   timeoutMs = 15 * 60_000,
   onDelta = () => {},
   onTool = () => {},
   onSession = () => {},
+  onProgress = () => {},
 }) {
   return new Promise((resolveRun, rejectRun) => {
     if (signal?.aborted) return rejectRun(new Error('Agent turn aborted by user.'));
@@ -120,7 +130,7 @@ export function runCodexSession({
     } catch (err) {
       return rejectRun(err);
     }
-    const child = spawn(target.command, [...target.prefixArgs, ...codexArgs({ cwd, sandbox: codexSandbox(mode, readOnly), resumeId, model, effort })], {
+    const child = spawn(target.command, [...target.prefixArgs, ...codexArgs({ cwd, sandbox: codexSandbox(mode, readOnly, plan), resumeId, model, effort, images })], {
       cwd,
       env: target.envPatch ? { ...process.env, ...target.envPatch } : process.env,
       shell: false,
@@ -129,7 +139,10 @@ export function runCodexSession({
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(prompt, 'utf8');
+    child.stdin.end(plan ? `${PLAN_INSTRUCTIONS}
+
+${prompt}` : prompt, 'utf8');
+    const todos = createTodoTracker();
 
     let sessionId = resumeId;
     let text = '';
@@ -177,6 +190,7 @@ export function runCodexSession({
         onDelta(chunk);
       }
       if (out.tool) onTool(out.tool);
+      if (out.todos) onProgress({ todos: todos.fromCodex(out.todos) });
       if (out.usage) usage = out.usage;
       if (out.error) failure = out.error;
     };
@@ -201,6 +215,12 @@ export function runCodexSession({
     child.on('close', (code) => {
       consume(buf);
       if (signal?.aborted) return finish(new Error('Agent turn aborted by user.'));
+      const limit = failure ? codexLimitFromMessage(failure) : null;
+      if (limit && !text) {
+        const info = { ...limit, kind: 'codex', provider: 'codex' };
+        onProgress({ rateLimit: { status: 'rejected', ...info } });
+        return finish(new RateLimitError(failure, info));
+      }
       if (failure && !text) return finish(new Error(failure));
       if (code !== 0 && !text) return finish(new Error(`Codex exited with code ${code}: ${stderr.trim().slice(-400)}`));
       finish(null, { text: text.trim(), sessionId, usage });

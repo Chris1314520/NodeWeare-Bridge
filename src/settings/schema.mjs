@@ -42,6 +42,7 @@ export const SETTINGS_SCHEMA = {
   // ---------- Threads ----------
   'threads.maxConcurrent': { type: 'int', min: 1, max: 8, default: 3 },
   'threads.keepAwake': { type: 'bool', default: true },
+  'threads.resumeAfterLimit': { type: 'bool', default: true },
 
   // ---------- Workspace ----------
   'workspace.worktreeDir': { type: 'string', max: 400, default: '' },
@@ -55,6 +56,10 @@ export const SETTINGS_SCHEMA = {
   'diff.collapseFiles': { type: 'bool', default: false },
   'diff.colors': { type: 'enum', values: ['red-green', 'blue-orange'], default: 'red-green' },
   'diff.openOnFinish': { type: 'bool', default: false },
+
+  // ---------- Devices ----------
+  // The paired phone may watch agent work live (and stop it); it never sends work or approves.
+  'devices.phoneLiveView': { type: 'bool', default: true },
 
   // ---------- Notifications ----------
   'notifications.onDone': { type: 'bool', default: true },

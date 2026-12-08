@@ -102,7 +102,6 @@
   --surface-muted: #f4f4f5; /* AppPalette.surfaceMuted */
   --card-shadow: 0 4px 12px rgb(0 0 0 / 0.05);
   --r-card: 22px; /* AppMetrics.cardRadius (24) tightened for desktop density */
-  --rail-w: 76px;
   --list-w: 328px;
 
   --diff-add-bg: #e6f4ea;

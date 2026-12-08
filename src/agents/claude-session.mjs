@@ -9,9 +9,20 @@
  *
  * The user's installed, signed-in `claude` binary is reused (their subscription, CLAUDE.md, skills, MCP).
  */
-import { extname } from 'node:path';
+import { extname, isAbsolute, resolve as resolvePath } from 'node:path';
+import { editTarget } from '../workspace/edit-journal.mjs';
 import { resolveSpawnTarget } from '../providers/runner.mjs';
+import { EXIT_PLAN_REPLY, PLAN_INSTRUCTIONS } from './plan-mode.mjs';
 import { decideToolCall, normalizeMode } from './policy.mjs';
+import {
+  RateLimitError,
+  SUBAGENT_TOOLS,
+  TODO_TOOLS,
+  claudeLimitFromText,
+  claudeRateLimit,
+  createTodoTracker,
+  subagentFromToolUse,
+} from './progress.mjs';
 
 let sdkPromise = null;
 function loadSdk() {
@@ -66,7 +77,11 @@ function toolResultText(content) {
  *   onDelta?: (text: string) => void,
  *   onTool?: (tool: { id: string, name: string, summary: string, kind?: string, status: string, output?: string }) => void,
  *   onSession?: (sessionId: string) => void,
+ *   onProgress?: (p: object) => void,  todos / subagent / compact / rateLimit (see progress.mjs)
+ *   plan?: boolean,                     plan mode: investigate and reply with a plan, change nothing
  *   authorize?: (req: { toolName: string, summary: string, risk: object, reason: string }) => Promise<{ approved: boolean, note?: string }>,
+ *   journal?: { before: (toolId: string, path: string) => boolean, after: (toolId: string) => boolean } | null,
+ *                                       saves each edited file before / after, so one edit can be undone
  * }} args
  * @returns {Promise<{ text: string, sessionId: string|null, usage: object|null }>}
  */
@@ -81,11 +96,14 @@ export async function runClaudeSession({
   model = '',
   effort = '',
   fallbackModel = '',
+  plan = false,
   signal,
   onDelta = () => {},
   onTool = () => {},
   onSession = () => {},
+  onProgress = () => {},
   authorize = async () => ({ approved: false, note: 'No approver available.' }),
+  journal = null,
 }) {
   if (signal?.aborted) throw new Error('Agent turn aborted by user.');
   const { query } = await loadSdk();
@@ -115,12 +133,38 @@ export async function runClaudeSession({
     onDelta(chunk);
   };
 
+  // To-do list, sub-agents, compaction and quota: reported beside the text, never as tool steps.
+  const todos = createTodoTracker();
+  const subagents = new Map();
+  let limitInfo = null;
+  const pushSubagent = (id, patch) => {
+    const cur = subagents.get(id);
+    if (!cur) return;
+    const next = { ...cur, ...patch };
+    subagents.set(id, next);
+    onProgress({ subagent: next });
+  };
+  const decide = (toolName, toolInput) => decideToolCall({ toolName, input: toolInput, mode: permissionMode, readOnly, cwd, plan });
+  /** tool id -> edited file, for edits whose "before" was saved (undoable once they finish). */
+  const journaled = new Map();
+  const remember = (toolId, toolName, toolInput) => {
+    const target = journal ? editTarget(toolName, toolInput) : null;
+    if (!target || journaled.has(toolId)) return;
+    const path = isAbsolute(target) ? target : resolvePath(cwd, target);
+    try {
+      if (journal.before(toolId, path)) journaled.set(toolId, path);
+    } catch {
+      // the edit still runs; it just can't be undone from the chat
+    }
+  };
+
   const preToolUse = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    const decision = decideToolCall({ toolName: input.tool_name, input: input.tool_input, mode: permissionMode, readOnly, cwd });
     const deny = (reason) => ({
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
     });
+    if (plan && input.tool_name === 'ExitPlanMode') return deny(EXIT_PLAN_REPLY);
+    const decision = decide(input.tool_name, input.tool_input);
     if (decision.action === 'deny') return deny(decision.reason);
     if (decision.action === 'approve') {
       const base = { id: input.tool_use_id, name: input.tool_name, summary: decision.summary, kind: decision.kind };
@@ -132,6 +176,7 @@ export async function runClaudeSession({
       }
       track({ ...base, status: 'running' }, { resumed: true });
     }
+    remember(input.tool_use_id, input.tool_name, input.tool_input);
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: decision.reason } };
   };
 
@@ -140,21 +185,24 @@ export async function runClaudeSession({
     abortController,
     includePartialMessages: true,
     settingSources: ['user', 'project'],
-    permissionMode: 'default',
+    permissionMode: plan ? 'plan' : 'default',
     hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
     // Our hook already decided; anything still reaching the prompt path is answered here, never left hanging.
     canUseTool: async (toolName, input) => {
       if (toolName === 'AskUserQuestion') {
         return { behavior: 'deny', message: 'Ask the user directly in your reply instead; they will answer in chat.' };
       }
-      const decision = decideToolCall({ toolName, input, mode: permissionMode, readOnly, cwd });
+      if (plan && toolName === 'ExitPlanMode') return { behavior: 'deny', message: EXIT_PLAN_REPLY };
+      const decision = decide(toolName, input);
       return decision.action === 'deny'
         ? { behavior: 'deny', message: decision.reason }
         : { behavior: 'allow', updatedInput: input };
     },
     ...(resumeId ? { resume: resumeId } : {}),
     ...modelOptions({ model, effort, fallbackModel }),
-    ...(systemPrompt ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt } } : {}),
+    ...(systemPrompt || plan
+      ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [systemPrompt, plan ? PLAN_INSTRUCTIONS : ''].filter(Boolean).join('\n\n') } }
+      : {}),
     ...executableOptions(agent?.binaryPath),
   };
 
@@ -166,6 +214,23 @@ export async function runClaudeSession({
           sessionId = m.session_id;
           onSession(sessionId);
         }
+      } else if (m.type === 'system' && m.subtype === 'compact_boundary') {
+        const meta = m.compact_metadata || {};
+        onProgress({ compact: { trigger: meta.trigger || 'auto', preTokens: meta.pre_tokens ?? null, postTokens: meta.post_tokens ?? null, at: Date.now() } });
+      } else if (m.type === 'system' && (m.subtype === 'task_progress' || m.subtype === 'task_notification')) {
+        const id = m.tool_use_id;
+        if (!id || !subagents.has(id)) continue;
+        if (m.subtype === 'task_progress') {
+          pushSubagent(id, { toolUses: m.usage?.tool_uses ?? 0, lastTool: m.last_tool_name || '', summary: m.summary || '' });
+        } else {
+          pushSubagent(id, { status: m.status === 'completed' ? 'done' : m.status === 'stopped' ? 'stopped' : 'error', summary: m.summary || '', toolUses: m.usage?.tool_uses ?? subagents.get(id).toolUses });
+        }
+      } else if (m.type === 'rate_limit_event') {
+        const info = claudeRateLimit(m.rate_limit_info);
+        if (info.status !== 'allowed') {
+          limitInfo = info;
+          onProgress({ rateLimit: info });
+        }
       } else if (m.type === 'stream_event') {
         const ev = m.event;
         if (m.parent_tool_use_id) continue; // sub-agent chatter stays inside its tool chip
@@ -173,26 +238,51 @@ export async function runClaudeSession({
         if (ev?.type === 'content_block_start') lastBlockWasText = ev.content_block?.type === 'text';
         if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') emit(ev.delta.text);
       } else if (m.type === 'assistant' && !m.parent_tool_use_id) {
+        if (m.error === 'rate_limit') limitInfo = { ...(limitInfo || claudeRateLimit({})), status: 'rejected' };
         for (const block of m.message?.content || []) {
-          if (block.type === 'tool_use') {
-            const decision = decideToolCall({ toolName: block.name, input: block.input, mode: permissionMode, readOnly, cwd });
+          if (block.type !== 'tool_use') continue;
+          if (TODO_TOOLS.has(block.name)) {
+            const list = todos.onToolUse(block.name, block.input, block.id);
+            if (list) onProgress({ todos: list });
+          } else if (SUBAGENT_TOOLS.has(block.name)) {
+            subagents.set(block.id, subagentFromToolUse(block.id, block.input));
+            onProgress({ subagent: subagents.get(block.id) });
+          } else {
+            const decision = decide(block.name, block.input);
             track({ id: block.id, name: block.name, summary: decision.summary, kind: decision.kind, status: 'running' });
           }
         }
       } else if (m.type === 'user' && Array.isArray(m.message?.content)) {
         for (const block of m.message.content) {
           if (block.type !== 'tool_result') continue;
-          const cur = toolState.get(block.tool_use_id);
-          track({
-            id: block.tool_use_id,
-            status: cur?.status === 'blocked' ? 'blocked' : block.is_error ? 'error' : 'done',
-            output: toolResultText(block.content).slice(0, MAX_TOOL_OUTPUT),
-          });
+          const id = block.tool_use_id;
+          const output = toolResultText(block.content);
+          const list = todos.onToolResult(id, output);
+          if (list) onProgress({ todos: list });
+          if (subagents.has(id)) {
+            if (subagents.get(id).status === 'running') pushSubagent(id, { status: block.is_error ? 'error' : 'done' });
+            continue;
+          }
+          if (!toolState.has(id)) continue; // a to-do update
+          const cur = toolState.get(id);
+          const status = cur?.status === 'blocked' ? 'blocked' : block.is_error ? 'error' : 'done';
+          let undo = {};
+          if (status === 'done' && journaled.has(id)) {
+            try {
+              if (journal.after(id)) undo = { undoable: true, file: journaled.get(id) };
+            } catch {
+              // not undoable
+            }
+          }
+          track({ id, status, output: output.slice(0, MAX_TOOL_OUTPUT), ...undo });
         }
       } else if (m.type === 'result') {
         usage = { costUsd: m.total_cost_usd ?? null, turns: m.num_turns ?? null, durationMs: m.duration_ms ?? null };
         if (m.subtype === 'success') resultText = m.result || null;
-        else if (!signal?.aborted) throw new Error(m.errors?.join('; ') || `Claude stopped: ${m.subtype}`);
+        else if (!signal?.aborted) {
+          if (limitInfo?.status === 'rejected') throw new RateLimitError('Claude usage limit reached.', limitInfo);
+          throw new Error(m.errors?.join('; ') || `Claude stopped: ${m.subtype}`);
+        }
       }
     }
   } catch (err) {
@@ -202,5 +292,13 @@ export async function runClaudeSession({
     signal?.removeEventListener('abort', onAbort);
   }
   if (signal?.aborted) throw new Error('Agent turn aborted by user.');
-  return { text: text.trim() || resultText || '', sessionId, usage };
+  const finalText = text.trim() || resultText || '';
+  // Quota hit: either the SDK said so, or (older Claude Code) the reply is the limit notice itself.
+  const textReset = claudeLimitFromText(finalText);
+  if (limitInfo?.status === 'rejected' || textReset) {
+    if (textReset || finalText.length < 400) {
+      throw new RateLimitError('Claude usage limit reached.', { ...(limitInfo || {}), resetsAt: textReset ?? limitInfo?.resetsAt ?? null, provider: 'claude' });
+    }
+  }
+  return { text: finalText, sessionId, usage };
 }

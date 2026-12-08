@@ -3,7 +3,29 @@
  * the JSON body; throwing HttpError maps to a status code. Mutations broadcast SSE events
  * so every open window (and the paired phone, via the host room) stays in sync.
  */
+import { createReadStream } from 'node:fs';
 import { HttpError, readJson } from './http.mjs';
+import { MAX_ATTACHMENT_BYTES } from './attachments.mjs';
+
+// base64 grows a file by 4/3, plus the JSON around it.
+const UPLOAD_BODY_LIMIT = Math.ceil(MAX_ATTACHMENT_BYTES * 1.4) + 4096;
+
+/** Serves an attached file: images inline, everything else as a download. */
+function sendAttachment(file) {
+  return {
+    raw: (res) => {
+      const image = file.kind === 'image';
+      res.writeHead(200, {
+        'Content-Type': image ? file.mime : 'application/octet-stream',
+        'Content-Disposition': `${image ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+        'Cache-Control': 'private, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+      });
+      createReadStream(file.path).pipe(res);
+    },
+  };
+}
 
 /** @param {object} host  the context object assembled in host-server.mjs */
 export function buildRoutes(host) {
@@ -61,7 +83,14 @@ export function buildRoutes(host) {
 
     // ---------- Conversations ----------
     ['GET', '/api/conversations', async () => ok({ conversations: host.chatStore.listConversations() })],
-    ['POST', '/api/conversations/dm', async ({ body }) => ok({ conversation: await host.openDm(String((await body()).agentRef || '')) })],
+    [
+      'POST',
+      '/api/conversations/dm',
+      async ({ body }) => {
+        const input = await body();
+        return ok({ conversation: await host.openDm(String(input.agentRef || ''), { fresh: input.fresh === true }) });
+      },
+    ],
     ['POST', '/api/conversations/group', async ({ body }) => ok({ conversation: await host.createGroup(await body()) })],
     ['PATCH', /^\/api\/conversations\/([^/]+)$/, async ({ params, body }) => ok({ conversation: host.updateConversation(params[0], await body()) })],
     [
@@ -92,7 +121,29 @@ export function buildRoutes(host) {
         return { status: 202, body: ok({ accepted: true }) };
       },
     ],
+    ['GET', /^\/api\/conversations\/([^/]+)\/files$/, async ({ params, url }) => ok(host.searchFiles(params[0], url.searchParams.get('q') || ''))],
+    ['GET', /^\/api\/conversations\/([^/]+)\/commands$/, async ({ params }) => ok(host.commands(params[0]))],
     ['POST', /^\/api\/conversations\/([^/]+)\/stop$/, async ({ params }) => ok({ stopped: host.groupRouter.stop(params[0]) })],
+
+    // ---------- Attachments (composer uploads; local only) ----------
+    ['POST', '/api/attachments', async ({ body }) => ok({ attachment: host.saveAttachment(await body({ limit: UPLOAD_BODY_LIMIT })) })],
+    [
+      'GET',
+      /^\/api\/attachments\/([^/]+)$/,
+      async ({ params }) => {
+        const file = host.attachmentFile(params[0]);
+        if (!file) throw new HttpError(404, 'Attachment not found.');
+        return sendAttachment(file);
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/attachments\/([^/]+)$/,
+      async ({ params }) => {
+        host.deleteAttachment(params[0]);
+        return ok();
+      },
+    ],
 
     // ---------- Redline approvals ----------
     [
@@ -128,8 +179,9 @@ export function createRouter(routes, { onEvents }) {
           throw new HttpError(400, 'Malformed URL path encoding.');
         }
       }
-      const result = await handler({ req, url, params, body: () => readJson(req) });
-      if (result && typeof result.status === 'number' && 'body' in result) send(res, result.status, result.body);
+      const result = await handler({ req, url, params, body: (opts) => readJson(req, opts?.limit) });
+      if (result && typeof result.raw === 'function') result.raw(res);
+      else if (result && typeof result.status === 'number' && 'body' in result) send(res, result.status, result.body);
       else send(res, 200, result);
       return true;
     }

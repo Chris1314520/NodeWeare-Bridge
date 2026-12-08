@@ -5,6 +5,7 @@
  * Also owns the window-level behaviour that settings drive: theme / text size / motion on <html>,
  * desktop notifications, and follow-up messages sent while an agent is busy (queue or steer).
  */
+import { emitHostEvent } from '../lib/host-events';
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { dictionaries, format, type Dict, type Lang } from '../lib/i18n';
@@ -13,6 +14,7 @@ import { initialState, reducer, type State } from './reducer';
 import { applyDocumentSettings, cacheSettings, resolveLang } from './settings';
 import { notify, windowIsBackground } from './notify';
 import { AvatarContext, avatarMap } from './avatars';
+import type { SendExtras } from '../lib/api';
 
 const SETTLE_MS = 620; // matches the redline fold-away animation
 
@@ -20,15 +22,27 @@ const SETTLE_MS = 620; // matches the redline fold-away animation
 export interface QueuedMessage {
   content: string;
   replyToId: string | null;
+  extra?: SendExtras;
 }
 
-export type NavPage = 'devices' | 'agents' | 'tasks' | 'activity' | 'me' | 'settings';
-export const NAV_PAGES: NavPage[] = ['devices', 'agents', 'tasks', 'activity', 'me', 'settings'];
+/**
+ * What the main area shows (v4, Claude Code / Codex layout): the open conversation — or the new-chat
+ * home when none is open — plus the side pages reached from the sidebar's "More" and account menus.
+ * Settings takes over the whole window.
+ */
+export type NavPage = 'chat' | 'agents' | 'schedule' | 'approvals' | 'devices' | 'me' | 'settings';
+export const NAV_PAGES: NavPage[] = ['chat', 'agents', 'schedule', 'approvals', 'devices', 'me', 'settings'];
 
 /** Electron exposes a native folder picker through the preload bridge; the browser build falls back to typing. */
 export function nativeFolderPicker(): (() => Promise<string | null>) | null {
   const bridge = (window as any).nodeweare;
   return typeof bridge?.pickFolder === 'function' ? bridge.pickFolder : null;
+}
+
+/** Desktop only: open the pairing relay to the trusted LAN so the phone can connect (asks, then restarts). */
+export function nativeSetLan(): ((on: boolean) => Promise<boolean>) | null {
+  const bridge = (window as any).nodeweare;
+  return typeof bridge?.setLan === 'function' ? bridge.setLan : null;
 }
 
 /** Opens the data folder in Explorer (desktop only). */
@@ -37,12 +51,10 @@ export function nativeOpenDataDir(): (() => Promise<boolean>) | null {
   return typeof bridge?.openDataDir === 'function' ? bridge.openDataDir : null;
 }
 
-/** Which page a conversation lives on: coding tasks under Tasks, chats under Agents. */
-export const pageOf = (conv: Pick<Conversation, 'kind'>): NavPage => (conv.kind === 'task' ? 'tasks' : 'agents');
 
 function initialNav(): NavPage {
   const saved = localStorage.getItem('nwb_nav') as NavPage | null;
-  return saved && NAV_PAGES.includes(saved) ? saved : 'agents';
+  return saved && NAV_PAGES.includes(saved) && saved !== 'settings' ? saved : 'chat';
 }
 
 function useWorkspace() {
@@ -57,6 +69,15 @@ function useWorkspace() {
     }
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Conversations in plan mode (the agent plans first, acts after approval); remembered per conversation. */
+  const [planModes, setPlanModes] = useState<Record<string, boolean>>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem('nwb_plan_modes') || '{}');
+      return value && typeof value === 'object' ? value : {};
+    } catch {
+      return {};
+    }
+  });
   /** Follow-ups typed while the agent was busy, sent in order once it is idle. */
   const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
   /** Message each conversation's composer is quoting (reply-to), if any. */
@@ -155,6 +176,7 @@ function useWorkspace() {
           const evt = JSON.parse(ev.data);
           if (evt.type === 'error' && evt.error) toast(evt.error, 'error');
           dispatch({ type: 'event', evt });
+          emitHostEvent(evt);
           announce(evt);
           if (evt.type === 'approval.updated') {
             setTimeout(() => dispatch({ type: 'approval.settled', id: evt.item.id }), SETTLE_MS);
@@ -185,7 +207,7 @@ function useWorkspace() {
       const [next, ...rest] = list;
       inflight.current.add(id);
       setQueues((q) => ({ ...q, [id]: rest }));
-      api.send(id, next.content, next.replyToId).catch((err) => toast(err?.message || String(err), 'error'));
+      api.send(id, next.content, next.replyToId, next.extra).catch((err) => toast(err?.message || String(err), 'error'));
       setTimeout(() => {
         inflight.current.delete(id);
         bump();
@@ -197,7 +219,7 @@ function useWorkspace() {
   const actions = useMemo(() => {
     const showConversation = async (conversation: Conversation) => {
       dispatch({ type: 'event', evt: { type: 'conversation.updated', conversation } });
-      setNav(pageOf(conversation));
+      setNav('chat');
       await select(conversation.id);
     };
     const setNav = (page: NavPage) => {
@@ -207,7 +229,7 @@ function useWorkspace() {
     const openConversation = (id: string) => {
       const conv = stateRef.current.conversations.find((c) => c.id === id);
       if (!conv) return;
-      setNav(pageOf(conv));
+      setNav('chat');
       select(id);
     };
     openConversationRef.current = openConversation;
@@ -230,6 +252,11 @@ function useWorkspace() {
     return {
       setNav,
       select,
+      /** The new-chat home: no conversation open. */
+      newChat() {
+        setNav('chat');
+        select(null);
+      },
       openConversation,
       patchSettings,
       async resetSettings(scope: string | null = null) {
@@ -240,7 +267,7 @@ function useWorkspace() {
       replaySplash: () => window.dispatchEvent(new Event('nw:splash')),
 
       /** Creates a coding task in a folder (optionally an isolated worktree) and sends the first instruction. */
-      async createTask(input: { name?: string; agentRef: string; cwd: string; isolate: boolean; permissionMode: PermissionMode; model?: string; effort?: Effort | ''; prompt?: string }) {
+      async createTask(input: { name?: string; agentRef: string; cwd?: string; computer?: boolean; isolate?: boolean; permissionMode: PermissionMode; model?: string; effort?: Effort | ''; prompt?: string }) {
         const { prompt, ...task } = input;
         const res = await attempt(() => api.createTask(task));
         if (!res) return false;
@@ -252,14 +279,16 @@ function useWorkspace() {
       setModel: (id: string, patch: { model?: string; effort?: Effort | '' }) => attempt(() => api.setModel(id, patch), tRef.current.applyNextTurn),
       resetSession: (id: string) => attempt(() => api.resetSession(id), tRef.current.sessionReset),
       commit: (id: string, message: string) => attempt(() => api.commit(id, message)),
-      async openAgent(agent: AgentInfo) {
+      /** Opens the standing chat with an agent (or, fresh, a new one); resolves to its id. */
+      async openAgent(agent: AgentInfo, fresh = false): Promise<string | false> {
         if (agent.origin === 'local' && agent.authStatus !== 'ready') {
           toast(format(tRef.current.needsLoginToast, { name: agent.name }), 'error');
           return false;
         }
-        const res = await attempt(() => api.openDm(agent.ref));
-        if (res) await showConversation(res.conversation);
-        return Boolean(res);
+        const res = await attempt(() => api.openDm(agent.ref, fresh));
+        if (!res) return false;
+        await showConversation(res.conversation);
+        return res.conversation.id;
       },
       async createGroup(input: { name: string; memberRefs: string[]; mode: GroupMode; leadRef: string; rounds?: number }) {
         const res = await attempt(() => api.createGroup(input));
@@ -292,16 +321,24 @@ function useWorkspace() {
       setDraft(id: string, content: string) {
         setDrafts((previous) => ({ ...previous, [id]: content }));
       },
+      setPlanMode(id: string, on: boolean) {
+        setPlanModes((previous) => {
+          const next = { ...previous };
+          if (on) next[id] = true;
+          else delete next[id];
+          return next;
+        });
+      },
       deleteConversation: (id: string) => attempt(() => api.deleteConversation(id)),
 
       /**
        * Sends a message. While the agent is busy, Settings → Chat → follow-up decides:
        * queue (send after this turn) or steer (stop the current step, then send right away).
        */
-      async send(id: string, content: string, replyToId: string | null = null) {
+      async send(id: string, content: string, replyToId: string | null = null, extra: SendExtras = {}) {
         const busy = Boolean(stateRef.current.busy[id]);
-        if (!busy) return attempt(() => api.send(id, content, replyToId));
-        const item: QueuedMessage = { content, replyToId };
+        if (!busy) return attempt(() => api.send(id, content, replyToId, extra));
+        const item: QueuedMessage = { content, replyToId, extra };
         if (stateRef.current.settings['chat.followUp'] === 'steer') {
           setQueues((q) => ({ ...q, [id]: [item, ...(q[id] || [])] }));
           await attempt(() => api.stop(id));
@@ -343,6 +380,11 @@ function useWorkspace() {
       localStorage.setItem('nwb_pins', JSON.stringify(pins));
     } catch {}
   }, [pins]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('nwb_plan_modes', JSON.stringify(planModes));
+    } catch {}
+  }, [planModes]);
 
   // Settings that live on <html>; System theme follows the OS live.
   useEffect(() => {
@@ -359,7 +401,7 @@ function useWorkspace() {
 
   const avatars = useMemo(() => avatarMap(state.localAgents), [state.localAgents]);
 
-  return { state, actions, t, lang, nav, pins, drafts, queues, quotes, settings, avatars };
+  return { state, actions, t, lang, nav, pins, drafts, planModes, queues, quotes, settings, avatars };
 }
 
 type Workspace = ReturnType<typeof useWorkspace>;

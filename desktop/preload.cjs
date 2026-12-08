@@ -9,4 +9,8 @@ contextBridge.exposeInMainWorld('nodeweare', {
   pickFolder: () => ipcRenderer.invoke('nodeweare:pick-folder'),
   /** Opens NodeWeare's own data folder in the file manager. */
   openDataDir: () => ipcRenderer.invoke('nodeweare:open-data-dir'),
+  /** Opens (true) or closes (false) the pairing relay to the trusted LAN; asks, then restarts the app. */
+  setLan: (on) => ipcRenderer.invoke('nodeweare:set-lan', on === true),
+  /** { lan: boolean } — is the pairing relay reachable from the LAN right now? */
+  network: () => ipcRenderer.invoke('nodeweare:network'),
 });

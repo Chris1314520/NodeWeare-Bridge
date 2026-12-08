@@ -3,9 +3,11 @@
  * agent replies are surface bubbles on the left under the agent's avatar, with the tool steps folded above.
  * Any finished message can be quoted; a quoted reply shows the original above your text.
  * Roundtable replies carry their round, and a "nothing to add" pass folds into one quiet line.
+ * v4.1: your messages show their attachments, @files, command and plan-mode tags; agent replies show
+ * their to-do list, sub-agents, compactions, quota stop, and — for the newest plan — approve buttons.
  */
 import React from 'react';
-import { Quote } from 'lucide-react';
+import { Hourglass, Quote } from 'lucide-react';
 import { format } from '../../lib/i18n';
 import { Markdown } from '../../lib/markdown';
 import { useStore } from '../../state/store';
@@ -13,6 +15,10 @@ import { formatTime } from '../../state/settings';
 import type { ChatMessage, ConversationMember } from '../../types';
 import { AgentMark } from '../primitives';
 import { ToolCapsule } from './ToolCapsule';
+import { CheckpointAction, EditCards } from './message/EditActions';
+import { MessageAttachments, MessageRefs } from './message/MessageAttachments';
+import { PlanActions } from './message/PlanActions';
+import { CompactNotices, SubagentList, TodoCard } from './message/TurnProgress';
 
 function StatusTag({ msg }: { msg: ChatMessage }) {
   const { t } = useStore();
@@ -22,6 +28,8 @@ function StatusTag({ msg }: { msg: ChatMessage }) {
     stopped: [t.stopped, 'tag-muted'],
     error: [t.error, 'tag-redline'],
   };
+  // A quota stop is explained under the reply and in the banner, not as a red "error".
+  if (msg.status === 'error' && msg.meta?.rateLimit?.status === 'rejected') return null;
   const hit = map[msg.status];
   return hit ? <span className={`tag ${hit[1]}`}>{hit[0]}</span> : null;
 }
@@ -69,12 +77,15 @@ export const MessageBubble = React.memo(function MessageBubble({
   member,
   me,
   quoted,
+  latest = false,
 }: {
   msg: ChatMessage;
   member?: ConversationMember;
   me: string;
   /** For human replies: the message being quoted (null = no longer loaded / deleted). */
   quoted?: ChatMessage | null;
+  /** The newest message of the conversation (plan approval only shows there). */
+  latest?: boolean;
 }) {
   const { t, lang, settings } = useStore();
   const time = formatTime(msg.createdAt, settings['chat.timeFormat'], lang);
@@ -88,14 +99,20 @@ export const MessageBubble = React.memo(function MessageBubble({
   }
 
   if (msg.senderType === 'human') {
+    const meta = msg.meta || {};
     return (
       <div className="line line-human">
         <div className="line-col">
+          {meta.attachments?.length ? <MessageAttachments items={meta.attachments} /> : null}
           <div className="bubble bubble-human">
             {msg.replyToId && <QuotedRef quoted={quoted} />}
             {msg.content}
           </div>
+          {meta.refs?.length ? <MessageRefs refs={meta.refs} /> : null}
           <span className="line-foot">
+            {meta.plan && <span className="tag tag-plan">{t.planSentTag}</span>}
+            {meta.command && <span className="tag tag-muted">{format(t.commandTag, { name: meta.command })}</span>}
+            {meta.auto && <span className="tag tag-muted">{t.autoSentTag}</span>}
             <QuoteButton msg={msg} />
             <span className="line-time">{time}</span>
           </span>
@@ -121,6 +138,10 @@ export const MessageBubble = React.memo(function MessageBubble({
   const streaming = msg.status === 'streaming';
   const hideUntilDone = streaming && !settings['chat.streaming'];
   const tools = msg.meta?.tools || [];
+  const todos = msg.meta?.todos || [];
+  const subagents = msg.meta?.subagents || [];
+  const quotaStop = msg.meta?.rateLimit?.status === 'rejected' && msg.status === 'error';
+  const isPlan = Boolean(msg.meta?.plan) && msg.status === 'done';
   return (
     <div className={`line line-agent status-${msg.status}`}>
       <AgentMark agent={fallbackAgent} size={34} status={streaming ? 'busy' : null} optional />
@@ -137,9 +158,13 @@ export const MessageBubble = React.memo(function MessageBubble({
           <span className="line-time">{time}</span>
           <QuoteButton msg={msg} />
         </div>
-        {tools.length > 0 && <ToolCapsule tools={tools} />}
+        {todos.length > 0 && <TodoCard todos={todos} live={streaming} />}
+        {subagents.length > 0 && <SubagentList runs={subagents} />}
+        {tools.length > 0 && <ToolCapsule tools={tools} conversationId={msg.conversationId} />}
+        {msg.meta?.compactions?.length ? <CompactNotices items={msg.meta.compactions} /> : null}
         {msg.content && !hideUntilDone ? (
-          <div className={`bubble bubble-agent ${streaming ? 'is-streaming' : ''}`}>
+          <div className={`bubble bubble-agent ${streaming ? 'is-streaming' : ''} ${isPlan ? 'is-plan' : ''}`}>
+            {isPlan && <span className="plan-badge">{t.planCardTitle}</span>}
             {msg.status === 'awaiting_approval' || msg.status === 'blocked' ? <p>{msg.content}</p> : <Markdown text={msg.content} />}
           </div>
         ) : streaming ? (
@@ -147,6 +172,15 @@ export const MessageBubble = React.memo(function MessageBubble({
             <Typing />
           </div>
         ) : null}
+        {quotaStop && (
+          <div className="quota-inline">
+            <Hourglass size={13} strokeWidth={2} />
+            {t.quotaInline}
+          </div>
+        )}
+        {tools.length > 0 && <EditCards msg={msg} />}
+        <CheckpointAction msg={msg} />
+        {isPlan && latest && <PlanActions conversationId={msg.conversationId} />}
       </div>
     </div>
   );

@@ -81,6 +81,8 @@ export class ChatStore {
     this._ensureColumn('messages', 'meta_json', 'TEXT');
     // v3.1: roundtable rounds per group.
     this._ensureColumn('conversations', 'rounds', 'INTEGER NOT NULL DEFAULT 2');
+    // v4.0: a fresh chat is titled from its first message.
+    this._ensureColumn('conversations', 'auto_title', 'INTEGER NOT NULL DEFAULT 0');
   }
 
   _ensureColumn(table, column, ddl) {
@@ -103,6 +105,7 @@ export class ChatStore {
       maxAutoHops: row.max_auto_hops,
       members: JSON.parse(row.members_json),
       unread: Boolean(row.unread),
+      autoTitle: Boolean(row.auto_title),
       workspace: row.workspace_json ? JSON.parse(row.workspace_json) : null,
       permissionMode: row.permission_mode || 'edits',
       sessions: JSON.parse(row.sessions_json || '{}'),
@@ -143,10 +146,23 @@ export class ChatStore {
     return this._decodeConv(row);
   }
 
+  /** The one standing chat with an agent (opened from its profile card). */
   getOrCreateDm(agent) {
     const dmId = `dm_${agent.ref}`;
     const existing = this.getConversation(dmId);
     if (existing) return existing;
+    this._insertChat(dmId, agent, false);
+    return this.getConversation(dmId);
+  }
+
+  /** A brand-new chat with an agent ("New chat"), titled from its first message. */
+  createChat(agent) {
+    const id = `chat_${crypto.randomUUID().slice(0, 12)}`;
+    this._insertChat(id, agent, true);
+    return this.getConversation(id);
+  }
+
+  _insertChat(id, agent, autoTitle) {
     const now = Date.now();
     const members = [
       {
@@ -160,11 +176,15 @@ export class ChatStore {
     ];
     this.db
       .prepare(
-        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at)
-         VALUES (?, 'dm', ?, 'directed', ?, 1, ?, 0, ?, ?)`,
+        `INSERT INTO conversations (id, kind, name, mode, lead_ref, max_auto_hops, members_json, unread, created_at, updated_at, auto_title)
+         VALUES (?, 'dm', ?, 'directed', ?, 1, ?, 0, ?, ?, ?)`,
       )
-      .run(dmId, agent.name, agent.ref, JSON.stringify(members), now, now);
-    return this.getConversation(dmId);
+      .run(id, agent.name, agent.ref, JSON.stringify(members), now, now, autoTitle ? 1 : 0);
+  }
+
+  /** The first message titled the chat; later messages leave the title alone. */
+  clearAutoTitle(id) {
+    this.db.prepare('UPDATE conversations SET auto_title = 0 WHERE id = ?').run(id);
   }
 
   createGroup({ name, members, mode = 'directed', leadRef = null, maxAutoHops = 3, rounds = 2 }) {
@@ -278,8 +298,10 @@ export class ChatStore {
     const changed = [];
     for (const conv of this.listConversations()) {
       if (!conv.members.some((m) => m.ref === ref)) continue;
+      const before = conv.members.find((m) => m.ref === ref);
       const members = conv.members.map((m) => (m.ref === ref ? { ...m, name, handle } : m));
-      const title = conv.kind === 'dm' ? String(name).slice(0, 64) : conv.name;
+      // A chat still called after the agent follows the rename; one titled from its first message keeps its title.
+      const title = conv.kind === 'dm' && conv.name === before?.name ? String(name).slice(0, 64) : conv.name;
       this.db.prepare('UPDATE conversations SET members_json = ?, name = ? WHERE id = ?').run(JSON.stringify(members), title, conv.id);
       changed.push(this.getConversation(conv.id));
     }

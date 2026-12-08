@@ -7,6 +7,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
+import { renderMessage } from '../agents/message-parts.mjs';
 import { loadCustomProviders } from './scanner.mjs';
 
 const MAX_OUTPUT_BYTES = 1024 * 1024;
@@ -305,7 +306,9 @@ async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal
   const roundtable = systemPrompt?.match(/ROUNDTABLE discussion, round (\d) of (\d)/);
   let reply;
 
-  if (systemPrompt?.includes('NODEWEARE DISPATCHER')) {
+  if (systemPrompt?.includes('PLAN MODE')) {
+    reply = `[Simulated · ${agent.name}] 方案（演示）：\n\n1. 先弄清「${lastUser.slice(0, 40)}」要什么。\n2. 分两步做，每步做完给你看。\n\n要你决定：先做哪一步？`;
+  } else if (systemPrompt?.includes('NODEWEARE DISPATCHER')) {
     // Demo dispatcher: whoever the message names, otherwise the first member that isn't the dispatcher.
     const self = systemPrompt.match(/you are @([^\s,]+)/)?.[1] || '';
     const roster = [...systemPrompt.matchAll(/^- @([^\s]+) — (.*)$/gm)].map((m) => ({ handle: m[1], about: m[2].toLowerCase() }));
@@ -336,8 +339,10 @@ async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal
   return reply;
 }
 
-export async function runProviderTurn({ agent, messages, systemPrompt = '', cwd = DEFAULT_CLI_CWD(), onDelta = () => {}, signal }) {
+export async function runProviderTurn({ agent, messages: rawMessages, systemPrompt = '', cwd = DEFAULT_CLI_CWD(), onDelta = () => {}, signal }) {
   if (!agent) throw new Error('Agent definition is required.');
+  // Chat-only agents read attachments and @files pasted into the text (small text files) or named.
+  const messages = rawMessages.map((m) => (m.attachments?.length || m.refs?.length ? { ...m, content: renderMessage(m, 'inline') } : m));
 
   switch (agent.provider) {
     case 'simulator':

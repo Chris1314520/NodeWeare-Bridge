@@ -54,7 +54,7 @@ async function sendFile(req, res, filePath, { frameDeny = true } = {}) {
   };
   if (isHtml) {
     headers['Content-Security-Policy'] =
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'";
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss:; frame-src http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'self'";
   }
   if (frameDeny) headers['X-Frame-Options'] = 'DENY'; // approve buttons must never be clickjacked
 

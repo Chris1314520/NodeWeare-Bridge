@@ -1,31 +1,37 @@
 /**
- * A conversation: header (avatar, title, where it works), the bubble feed, approvals raised here,
- * the composer, and the collapsible right panel (process / changes / profile / members).
- * Clicking the avatar opens the profile card (or the member list in groups).
+ * A conversation in the Claude Code / Codex layout: a slim header (title with its options menu on the
+ * left, one button per right-hand panel on the right), the feed, approvals raised here, the composer,
+ * and the right panel (process / changes / profile / members).
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, Copy, Download, FolderGit2, PanelRightClose, PanelRightOpen, Pencil, Pin, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { ArrowDown, ChevronDown, Copy, Download, FolderTree, GitCompare, Globe, ListChecks, ListTree, PanelLeftOpen, Pencil, Pin, RotateCcw, Search, SquareTerminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { providerLabel } from '../../lib/agents';
+import { folderName, projectPathOf } from '../../lib/projects';
 import { useStore } from '../../state/store';
+import { useShell } from '../../shell/shell-context';
 import type { Conversation } from '../../types';
 import { AgentMark, Button, IconButton } from '../primitives';
 import { MoreMenu } from '../MoreMenu';
 import { RedlineTray } from '../RedlineTray';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
-import { SidePanel, type PanelTab } from './SidePanel';
+import { SidePanel, panelLabels as labelsFor, panelTabs, type PanelTab } from './SidePanel';
 
-function GroupAvatar({ conv }: { conv: Conversation }) {
-  return (
-    <span className="group-avatar" aria-hidden>
-      {conv.members.slice(0, 4).map((m) => (
-        <AgentMark key={m.ref} agent={m} size={17} />
-      ))}
-    </span>
-  );
-}
+const PANEL_ICONS: Record<PanelTab, LucideIcon> = {
+  todos: ListChecks,
+  process: ListTree,
+  changes: GitCompare,
+  terminal: SquareTerminal,
+  files: FolderTree,
+  browser: Globe,
+  profile: UserRound,
+  members: Users,
+};
 
 export function ChatView({ conv }: { conv: Conversation }) {
   const { state, t, actions, pins, settings } = useStore();
+  const { sidebarOpen, toggleSidebar } = useShell();
   const messages = state.messages[conv.id];
   const feedRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -63,7 +69,7 @@ export function ChatView({ conv }: { conv: Conversation }) {
   useLayoutEffect(() => {
     const el = feedRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages?.length, last?.content.length, last?.meta?.tools?.length, conv.id]);
+  }, [messages?.length, last?.content.length, last?.meta?.tools?.length, last?.meta?.todos, last?.meta?.subagents, conv.id]);
 
   const onScroll = () => {
     const el = feedRef.current;
@@ -96,12 +102,15 @@ export function ChatView({ conv }: { conv: Conversation }) {
   const lead = conv.kind === 'dm' || conv.kind === 'task' ? conv.members[0] : null;
   const pinned = pins.includes(conv.id);
   const hasSession = Object.keys(conv.sessions || {}).length > 0;
-  const openWho = () => setPanel({ open: true, tab: conv.kind === 'group' ? 'members' : 'profile' });
+  const project = projectPathOf(conv);
   const subline = ws
-    ? `${ws.isolated ? ws.branch : ws.cwd}${lead ? ` · ${lead.name}` : ''}`
+    ? `${lead ? `${lead.name} · ` : ''}${ws.computer ? t.homeComputer : project ? folderName(project) : ''}${ws.isolated && ws.branch ? ` · ${ws.branch}` : ''}`
     : lead
-      ? `${lead.origin === 'remote' ? `${t.remote} · ${lead.hostName}` : t.local} · ${lead.provider}`
+      ? `${lead.origin === 'remote' ? lead.hostName : t.local} · ${providerLabel(lead.provider)}`
       : conv.members.map((m) => `@${m.handle}`).join('  ');
+  const tabs = panelTabs(conv);
+  const panelLabels = labelsFor(t);
+  const togglePanel = (tab: PanelTab) => setPanel((p) => (p.open && p.tab === tab ? { ...p, open: false } : { open: true, tab }));
   const menuItems = [
     { label: pinned ? t.unpin : t.pin, icon: <Pin size={14} />, onClick: () => actions.togglePin(conv.id) },
     { label: t.rename, icon: <Pencil size={14} />, onClick: () => { setName(conv.name); setEditing(true); } },
@@ -116,33 +125,50 @@ export function ChatView({ conv }: { conv: Conversation }) {
       <div className="chat-main">
         <header className="chat-head">
           <div className="chat-title">
-            <button type="button" className="chat-who" aria-label={conv.kind === 'group' ? t.panelMembers : t.panelProfile} title={conv.kind === 'group' ? t.panelMembers : t.panelProfile} onClick={openWho}>
-              {lead ? <AgentMark agent={lead} size={36} status={busy ? 'busy' : 'online'} optional /> : <GroupAvatar conv={conv} />}
-            </button>
-            <div className="chat-title-text">
-              {editing ? (
-                <form className="rename-form" onSubmit={(e) => { e.preventDefault(); rename(); }}>
-                  <input autoFocus className="input" aria-label={t.rename} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
-                  <Button size="sm" disabled={!name.trim()} onClick={rename}>{t.save}</Button>
-                  <IconButton label={t.cancel} onClick={() => setEditing(false)}><X size={15} /></IconButton>
-                </form>
-              ) : (
-                <h1>{conv.name}</h1>
-              )}
-              <p className="chat-sub" title={ws?.cwd}>
-                {ws && <FolderGit2 size={12} strokeWidth={1.75} />}
-                <span>{busy ? t.typingReply : subline}</span>
-              </p>
-            </div>
+            {!sidebarOpen && (
+              <IconButton label={`${t.sbExpand} (Ctrl+B)`} onClick={toggleSidebar}>
+                <PanelLeftOpen size={16} strokeWidth={1.8} />
+              </IconButton>
+            )}
+            {editing ? (
+              <form className="rename-form" onSubmit={(e) => { e.preventDefault(); rename(); }}>
+                <input autoFocus className="input" aria-label={t.rename} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
+                <Button size="sm" disabled={!name.trim()} onClick={rename}>{t.save}</Button>
+                <IconButton label={t.cancel} onClick={() => setEditing(false)}><X size={15} /></IconButton>
+              </form>
+            ) : (
+              <MoreMenu
+                label={t.convOptions}
+                items={menuItems}
+                className="chat-title-menu"
+                trigger={({ open, toggle }) => (
+                  <button type="button" className={`chat-title-btn ${open ? 'is-open' : ''}`} aria-expanded={open} title={t.convOptions} onClick={toggle}>
+                    {lead ? <AgentMark agent={lead} size={20} status={busy ? 'busy' : null} optional /> : <Users size={16} strokeWidth={1.8} />}
+                    <h1>{conv.name}</h1>
+                    <ChevronDown size={14} strokeWidth={2} className="chat-title-caret" />
+                  </button>
+                )}
+              />
+            )}
+            {!editing && (
+              <span className="chat-sub" title={ws?.cwd}>
+                {busy ? t.typingReply : subline}
+              </span>
+            )}
           </div>
           <div className="chat-tools">
             <IconButton label={t.searchMessages} aria-pressed={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}>
               <Search size={16} strokeWidth={1.75} />
             </IconButton>
-            <IconButton label={panel.open ? t.closePanel : ws ? t.changes : t.process} aria-pressed={panel.open} onClick={() => setPanel((p) => ({ ...p, open: !p.open }))}>
-              {panel.open ? <PanelRightClose size={17} strokeWidth={1.75} /> : <PanelRightOpen size={17} strokeWidth={1.75} />}
-            </IconButton>
-            <MoreMenu label={t.more} items={menuItems} />
+            {tabs.map((tab) => {
+              const Icon = PANEL_ICONS[tab];
+              const on = panel.open && panel.tab === tab;
+              return (
+                <IconButton key={tab} label={panelLabels[tab]} aria-pressed={on} className={on ? 'is-on' : ''} onClick={() => togglePanel(tab)}>
+                  <Icon size={16} strokeWidth={1.8} />
+                </IconButton>
+              );
+            })}
           </div>
         </header>
         {searchOpen && (
@@ -158,7 +184,14 @@ export function ChatView({ conv }: { conv: Conversation }) {
             {messages?.length === 0 && <p className="feed-empty">{ws ? t.taskEmptyFeed : t.emptyFeed}</p>}
             {term && visible.length === 0 && <p className="feed-empty">{t.noMatches}</p>}
             {visible.map((m) => (
-              <MessageBubble key={m.id} msg={m} member={members.get(m.senderRef)} me={me} quoted={m.replyToId && m.senderType === 'human' ? byId.get(m.replyToId) || null : undefined} />
+              <MessageBubble
+                key={m.id}
+                msg={m}
+                member={members.get(m.senderRef)}
+                me={me}
+                latest={m.id === last?.id}
+                quoted={m.replyToId && m.senderType === 'human' ? byId.get(m.replyToId) || null : undefined}
+              />
             ))}
           </div>
         </div>

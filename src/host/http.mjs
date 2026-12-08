@@ -19,12 +19,13 @@ export function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-export async function readJson(req) {
+/** @param {number} [limit] bytes; only file uploads raise it above the envelope size */
+export async function readJson(req, limit = MAX_ENVELOPE_BYTES) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > MAX_ENVELOPE_BYTES) throw new HttpError(413, 'Request body too large.');
+    if (total > limit) throw new HttpError(413, 'Request body too large.');
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString('utf8').trim();

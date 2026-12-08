@@ -146,7 +146,7 @@ test('Git workspaces: isolated worktree on its own branch, change list, diff, co
   assert.equal((await removeWorktreeIfClean({ repoRoot: repo, path: wt.path })).removed, true);
 });
 
-test('Task API: inspect folders, refuse non-session agents and missing folders, expose permission modes', async () => {
+test('Task API: inspect folders, refuse unknown agents and missing folders, expose permission modes', async () => {
   const host = await createNodeWeareHost({ host: '127.0.0.1', port: 0, dbPath: ':memory:' });
   const base = `http://127.0.0.1:${host.port}`;
   const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
@@ -161,8 +161,11 @@ test('Task API: inspect folders, refuse non-session agents and missing folders, 
     assert.equal(inspected.folder.isGit, false);
     assert.equal((await (await post('/api/workspace/inspect', { path: join(folder, 'missing') })).json()).folder.exists, false);
 
+    // v4.1: Sim-Coder runs a demo session in a folder (touches nothing), so it may own a task now.
     const sim = await post('/api/conversations/task', { name: 'x', agentRef: 'local:sim-coder', cwd: folder });
-    assert.equal(sim.status, 400, 'chat-only agents cannot own a workspace task');
+    assert.equal(sim.status, 200, 'Sim-Coder can own a demo task');
+    const missing = await post('/api/conversations/task', { name: 'x', agentRef: 'local:nobody', cwd: folder });
+    assert.equal(missing.status, 404, 'unknown agents cannot own a task');
 
     const shareClaudeNoFolder = await post('/api/providers/share', { ref: 'local:claude', shared: true });
     assert.equal(shareClaudeNoFolder.status, 400, 'sharing Claude requires a folder');

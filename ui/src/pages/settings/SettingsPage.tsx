@@ -1,9 +1,10 @@
 /**
- * Settings page in the iOS layout: a section index on the left (badge + name), the chosen section's
- * grouped card on the right. Typing in search shows matching rows from every section at once.
+ * Settings take over the window, as in Claude Code / Codex: a back button and the section index on the
+ * left (grouped like T3 Code), the chosen section's rows on the right. Typing in search shows matching
+ * rows from every section at once.
  */
 import React, { useState } from 'react';
-import { RotateCcw, Search } from 'lucide-react';
+import { ArrowLeft, RotateCcw, Search } from 'lucide-react';
 import { useStore } from '../../state/store';
 import { EmptyState, GroupLabel, IconBadge, LargeTitle, PageScroll, SearchField, Card } from '../../components/ios';
 import { Button } from '../../components/primitives';
@@ -24,10 +25,10 @@ function SectionBody({ section, searching }: { section: Section; searching: bool
   );
 }
 
-export function SettingsPage() {
+export function SettingsPage({ onBack }: { onBack: () => void }) {
   const { t, actions } = useStore();
   const sections = useSections();
-  const [current, setCurrent] = useState<SectionId>(() => (sessionStorage.getItem('nw_settings_section') as SectionId) || 'appearance');
+  const [current, setCurrent] = useState<SectionId>(() => (sessionStorage.getItem('nw_settings_section') as SectionId) || 'general');
   const [query, setQuery] = useState('');
   const pick = (id: SectionId) => {
     sessionStorage.setItem('nw_settings_section', id);
@@ -46,6 +47,10 @@ export function SettingsPage() {
     <div className="split">
       <aside className="list-pane">
         <div className="list-pane-head">
+          <button type="button" className="settings-back" onClick={onBack}>
+            <ArrowLeft size={15} strokeWidth={2} />
+            {t.sbBack}
+          </button>
           <LargeTitle title={t.navSettings} sub={t.settingsSub} />
           <SearchField id="page-search" value={query} onChange={setQuery} placeholder={t.searchSettingsPh} />
         </div>

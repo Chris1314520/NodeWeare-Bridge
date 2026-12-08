@@ -18,5 +18,6 @@ export function engineChoices(agents: AgentInfo[]) {
   return agents.filter((a) => a.origin === 'local' && !a.persona && a.installed && a.authStatus !== 'not_installed' && a.authStatus !== 'unsupported');
 }
 
-/** Can this agent work inside a folder (coding session) rather than only chat? */
-export const canWorkInFolder = (agent: Pick<AgentInfo, 'provider' | 'origin'>) => agent.origin === 'local' && SESSION_PROVIDERS.has(agent.provider);
+/** Can this agent work inside a folder rather than only chat? Real coding sessions, plus Sim-Coder's free demo session (it never touches files). */
+export const FOLDER_PROVIDERS = new Set([...SESSION_PROVIDERS, 'simulator']);
+export const canWorkInFolder = (agent: Pick<AgentInfo, 'provider' | 'origin'>) => agent.origin === 'local' && FOLDER_PROVIDERS.has(agent.provider);

@@ -16,7 +16,7 @@ export const V31 = {
   roleBadge: ['角色', 'Role', 'ロール'],
   runsOn: ['基于 {name}', 'Runs on {name}', '{name} ベース'],
   sendMessage: ['发消息', 'Message', 'メッセージ'],
-  newTaskWith: ['新建任务', 'New task', '新規タスク'],
+  newTaskWith: ['让它干活', 'Put it to work', '作業を頼む'],
   editRole: ['编辑', 'Edit', '編集'],
   deleteRole: ['删除角色', 'Delete role', 'ロールを削除'],
   confirmDeleteRole: ['删除角色「{name}」？和它的单聊会一起删掉；群聊和任务里它会显示为不可用。', 'Delete the role "{name}"? Its one-to-one chat goes too; groups and tasks will show it as unavailable.', 'ロール「{name}」を削除しますか？個別チャットも削除され、グループやタスクでは利用不可と表示されます。'],

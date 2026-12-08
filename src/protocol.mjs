@@ -28,6 +28,16 @@ const VALID_MSG_TYPES = new Set([
   'away.mode',
   'sync.request',
   'sync.snapshot',
+  // v4.2 live view: the phone watches agent work on the desktop (see host/live-feed.mjs)
+  'live.request',
+  'live.open',
+  'live.close',
+  'live.stop',
+  'live.list',
+  'live.thread',
+  'live.message',
+  'live.removed',
+  'live.ack',
 ]);
 
 /**
@@ -35,14 +45,17 @@ const VALID_MSG_TYPES = new Set([
  * plaintext `eph: 1` hint so relays forward them live but never store them in replay history
  * (otherwise token deltas evict approvals and catalogs from the 64-frame offline buffer).
  */
-export const EPHEMERAL_KINDS = new Set(['chat.turn.delta', 'presence', 'sync.request']);
+export const EPHEMERAL_KINDS = new Set([
+  'chat.turn.delta', 'presence', 'sync.request',
+  'live.request', 'live.open', 'live.close', 'live.stop', 'live.list', 'live.thread', 'live.message', 'live.removed', 'live.ack',
+]);
 
 /**
  * Kinds that make a host DO something (run an agent). The host drops them when their
  * authenticated in-payload `sentAt` is older than this window, so relay history replays
  * after a restart can never re-execute old commands.
  */
-export const ACTION_KINDS = new Set(['chat.turn.request', 'task.submit']);
+export const ACTION_KINDS = new Set(['chat.turn.request', 'task.submit', 'live.stop']);
 export const ACTION_FRESHNESS_MS = 120_000;
 
 export function isStaleAction(payload, envelope, now = Date.now()) {

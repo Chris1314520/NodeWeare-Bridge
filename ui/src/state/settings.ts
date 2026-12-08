@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
   'agents.autoTitle': true,
   'threads.maxConcurrent': 3,
   'threads.keepAwake': true,
+  'threads.resumeAfterLimit': true,
+  'devices.phoneLiveView': true,
   'workspace.worktreeDir': '',
   'workspace.branchPrefix': 'nodeweare/',
   'workspace.isolateByDefault': true,
