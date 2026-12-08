@@ -1,6 +1,6 @@
 {
   "name": "nodeweare-bridge",
-  "version": "2.3.0",
+  "version": "4.2.0",
   "description": "Open-source (MIT) remote-control style desktop workspace, unified local agent manager, multi-agent group chat, and E2EE MCP bridge.",
   "type": "module",
   "main": "desktop/main.cjs",
