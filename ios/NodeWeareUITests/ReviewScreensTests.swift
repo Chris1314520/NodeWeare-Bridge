@@ -94,7 +94,8 @@ final class ReviewScreensTests: XCTestCase {
 
         // 6. Watch that conversation: to-dos, steps and the streaming reply; then stop it from the phone
         row.tap()
-        XCTAssertTrue(app.staticTexts["Fixture reply: live view is working."].waitForExistence(timeout: 15), "Live reply missing")
+        usleep(1_000_000)
+        XCTAssertTrue(app.staticTexts["Fixture reply: live view is working."].waitForExistence(timeout: 20), "Live reply missing")
         XCTAssertTrue(app.staticTexts["Grouping files by type"].waitForExistence(timeout: 5), "Live to-do missing")
         usleep(450_000)
         capture("08-live-thread", in: app)

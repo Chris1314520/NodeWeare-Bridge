@@ -52,6 +52,8 @@ struct LiveThreadView: View {
         }
         .navigationTitle(current.title.isEmpty ? "Agent" : current.title)
         .navigationBarTitleDisplayMode(.inline)
+        // Chevron-only back button: the system's "Back" title follows the bundle language, not the app's.
+        .toolbarRole(.editor)
         .toolbar {
             if busy {
                 ToolbarItem(placement: .topBarTrailing) {

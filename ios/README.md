@@ -13,6 +13,29 @@ controls. It does not embed a WebView or require the legacy uni-app build.
    Capabilities, and use a unique bundle identifier if necessary. Build and Run.
    No signing credentials or Apple Developer team are stored in this repository.
 
+## What the phone does
+
+The phone **watches** the agents on your computers and can **stop** a turn. It never sends work and
+never approves a redline action.
+
+- **Agent**: every conversation on the computer, busy first, with search and a filter by place
+  (this computer, a project folder, groups). With more than one paired computer, *All computers*
+  lists them together; opening a conversation on another computer switches the connection to it.
+- **A conversation**: to-dos, sub-agents, tool steps, the reply as it streams, a read-only list of
+  the files each turn changed, and a countdown when a turn stopped for quota.
+- **Notifications** (Settings, off by default): when an agent finishes, or an action waits for you
+  at the computer. With the app open they arrive at once; with it closed, iOS runs a short
+  background check now and then (usually every 15 minutes to a few hours; iOS decides). Instant
+  alerts with the app closed would need Apple push notifications, which this project does not set up.
+- **Widget and Live Activity**: a home-screen / Lock Screen widget with the number of agents working
+  and actions waiting; a Lock Screen / Dynamic Island card while agents work. They share data with
+  the app through the App Group `group.org.nodeweare.ios` (counts and titles only).
+- **App lock** (Settings): Face ID / Touch ID / passcode every time you come back to the app.
+- **iPad**: a sidebar with the sections; the Agent section shows the list and the conversation side by side.
+
+For a device build, set your own team and change the bundle identifiers and the App Group to ones
+your team owns (`project.yml`).
+
 ## Pairing and daily use
 
 - On the desktop open NodeWeare → Connection → Trusted LAN mode (iOS pairing). The desktop
