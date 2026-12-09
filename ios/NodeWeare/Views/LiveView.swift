@@ -1,5 +1,10 @@
 import SwiftUI
 
+private enum LiveScope: String, CaseIterable, Identifiable {
+    case current, all
+    var id: String { rawValue }
+}
+
 private enum LiveFilter: String, CaseIterable, Identifiable {
     case all, working
     var id: String { rawValue }
@@ -20,33 +25,67 @@ struct LiveView: View {
     @Binding var path: [LiveConversation]
     let onGoToDevices: () -> Void
 
+    @StateObject private var fleet = LiveFleet()
+    @State private var scope: LiveScope = .current
     @State private var filter: LiveFilter = .all
     @State private var query = ""
     /// nil = every place; otherwise a `LivePlace.key`.
     @State private var place: String?
 
-    private var rows: [LiveConversation] {
+    private var showsAll: Bool { scope == .all && workspace.pairings.count > 1 }
+    private var otherPairings: [Pairing] { workspace.pairings.filter { $0.id != workspace.selected?.id } }
+
+    /// The active computer's conversations (live), plus every other computer's in "All computers".
+    private var everyRow: [FleetRow] {
+        var out: [FleetRow] = []
+        if let current = workspace.selected {
+            let name = workspace.hostName.isEmpty ? current.label : workspace.hostName
+            out = workspace.live.map { FleetRow(pairingID: current.id, computer: name, conversation: $0) }
+        }
+        guard showsAll else { return out }
+        for pairing in otherPairings {
+            out += (fleet.rows[pairing.id] ?? []).map { FleetRow(pairingID: pairing.id, computer: pairing.label, conversation: $0) }
+        }
+        return out.sorted {
+            $0.conversation.busy != $1.conversation.busy ? $0.conversation.busy : $0.conversation.updatedAt > $1.conversation.updatedAt
+        }
+    }
+
+    private var rows: [FleetRow] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return workspace.live.filter { row in
-            (filter == .all || row.busy)
+        return everyRow.filter { item in
+            let row = item.conversation
+            return (filter == .all || row.busy)
                 && (place == nil || LivePlace(row).key == place)
-                && (needle.isEmpty || row.matches(needle))
+                && (needle.isEmpty || row.matches(needle) || (showsAll && item.computer.localizedCaseInsensitiveContains(needle)))
         }
     }
     /// The places that have conversations, in list order, for the filter chips.
     private var places: [LivePlace] {
         var seen = Set<String>()
-        return workspace.live.map(LivePlace.init).filter { seen.insert($0.key).inserted }
+        return everyRow.map { LivePlace($0.conversation) }.filter { seen.insert($0.key).inserted }
     }
     private var isFiltering: Bool { place != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
-    private var workingCount: Int { workspace.live.filter(\.busy).count }
+    private var workingCount: Int { everyRow.filter(\.conversation.busy).count }
+    private var offlineComputers: [String] {
+        guard showsAll else { return [] }
+        return otherPairings.filter { fleet.states[$0.id] == .offline }.map(\.label)
+    }
 
     var body: some View {
         let palette = AppPalette(scheme: scheme)
         ScrollView {
             VStack(spacing: 14) {
                 header(palette: palette)
-                if !workspace.live.isEmpty {
+                if workspace.pairings.count > 1 {
+                    LiquidGlassSegmentedControl(
+                        options: LiveScope.allCases,
+                        selection: $scope,
+                        title: { $0 == .current ? currentComputerName : lang.t("全部电脑（\(workspace.pairings.count)）", jp: "すべての PC（\(workspace.pairings.count)）", en: "All computers (\(workspace.pairings.count))") },
+                        accessibilityID: { "live-scope-\($0.rawValue)" }
+                    )
+                }
+                if !everyRow.isEmpty {
                     LiquidGlassSegmentedControl(options: LiveFilter.allCases, selection: $filter, title: { $0.title(for: lang) })
                     searchField(palette: palette)
                     if places.count > 1 { placeChips(palette: palette) }
@@ -55,6 +94,13 @@ struct LiveView: View {
                     emptyCard(palette: palette)
                 } else {
                     listCard(palette: palette)
+                }
+                if !offlineComputers.isEmpty {
+                    Label(lang.t("连不上：\(offlineComputers.joined(separator: "、"))", jp: "接続できません：\(offlineComputers.joined(separator: "、"))", en: "Can't reach: \(offlineComputers.joined(separator: ", "))"), systemImage: "wifi.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(palette.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
                 }
                 Text(lang.t(
                     "这里能实时看到电脑上每个对话的进度、步骤和回复，也可以让它停下。手机不能派活，也不能批准危险操作。",
@@ -70,8 +116,40 @@ struct LiveView: View {
             .padding(.top, 10)
             .padding(.bottom, AppMetrics.tabBarBottomClearance)
         }
-        .refreshable { workspace.refreshLive() }
+        .refreshable {
+            workspace.refreshLive()
+            if showsAll { await fleet.refresh(otherPairings) }
+        }
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: showsAll) { _, all in
+            place = nil
+            if all { fleet.watch(otherPairings) } else { fleet.stop() }
+        }
+        .onChange(of: workspace.selected?.id) { _, _ in
+            if showsAll { fleet.watch(otherPairings) }
+        }
+        .onChange(of: workspace.pairings.count) { _, _ in
+            if showsAll { fleet.watch(otherPairings) } else { fleet.stop() }
+        }
+        .onDisappear { fleet.stop() }
+        .onAppear { if showsAll { fleet.watch(otherPairings) } }
+    }
+
+    private var currentComputerName: String {
+        let name = workspace.hostName.isEmpty ? (workspace.selected?.label ?? "") : workspace.hostName
+        return name.isEmpty ? lang.t("这台电脑", jp: "この PC", en: "This computer") : name
+    }
+
+    /// Opens a conversation; one on another computer first makes that computer the active connection.
+    private func open(_ item: FleetRow) {
+        if item.pairingID == workspace.selected?.id {
+            path.append(item.conversation)
+            return
+        }
+        guard let pairing = workspace.pairings.first(where: { $0.id == item.pairingID }) else { return }
+        workspace.select(pairing)
+        // The root clears the navigation path when the active computer changes; push after that.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { path.append(item.conversation) }
     }
 
     private func header(palette: AppPalette) -> some View {
@@ -158,12 +236,12 @@ struct LiveView: View {
     private func listCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 0, cornerRadius: 22) {
             VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    Button { path.append(row) } label: {
-                        LiveRow(row: row, palette: palette)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                    Button { open(item) } label: {
+                        LiveRow(row: item.conversation, palette: palette, computer: showsAll ? item.computer : nil)
                     }
                     .buttonStyle(SpringPressButtonStyle(scale: 0.98))
-                    .accessibilityIdentifier("live-\(row.id)")
+                    .accessibilityIdentifier("live-\(item.conversation.id)")
                     if index < rows.count - 1 {
                         Divider().overlay(palette.hairline).padding(.leading, 79)
                     }
@@ -236,6 +314,8 @@ struct LiveRow: View {
     @Environment(\.appLanguage) private var lang
     let row: LiveConversation
     let palette: AppPalette
+    /// Set in "All computers": which computer the conversation runs on.
+    var computer: String? = nil
 
     var body: some View {
         HStack(spacing: 13) {
@@ -258,6 +338,16 @@ struct LiveRow: View {
                     }
                 }
                 HStack(spacing: 6) {
+                    if let computer {
+                        Label(computer, systemImage: "desktopcomputer")
+                            .labelStyle(.titleAndIcon)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.surfaceMuted, in: Capsule())
+                            .lineLimit(1)
+                    }
                     Text(placeLabel)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.accent)

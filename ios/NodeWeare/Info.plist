@@ -12,6 +12,9 @@
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>NSSupportsLiveActivities</key><true/>
+    <key>UIBackgroundModes</key><array><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.nodeweare.ios.refresh</string></array>
     <key>NSFaceIDUsageDescription</key><string>Unlock NodeWeare when the app lock is on.</string>
     <key>NSCameraUsageDescription</key><string>Scan the pairing QR code displayed by your own NodeWeare desktop.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to a trusted NodeWeare computer on your local network.</string>

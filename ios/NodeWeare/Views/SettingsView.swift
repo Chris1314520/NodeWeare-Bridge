@@ -11,6 +11,8 @@ struct SettingsView: View {
     @AppStorage("nw.haptics") private var hapticsEnabled = true
     @AppStorage("nw.splash") private var splashEnabled = true
     @AppStorage(AppLock.storageKey) private var appLockEnabled = false
+    @AppStorage(AgentWatch.notifyKey) private var notifyEnabled = false
+    @AppStorage(AgentWatch.liveActivityKey) private var liveActivityEnabled = true
 
     let onReplaySplash: () -> Void
 
@@ -51,6 +53,7 @@ struct SettingsView: View {
                 appearanceCard(palette: palette)
                 languageCard(palette: palette)
                 motionAndHapticsCard(palette: palette)
+                alertsCard(palette: palette)
                 privacyCard(palette: palette)
                 connectionAndVaultCard(palette: palette)
                 aboutCard(palette: palette)
@@ -205,6 +208,68 @@ struct SettingsView: View {
                 }
             }
         )
+    }
+
+    /// Notifications need the system permission first; asked only when the user turns them on.
+    private var notifyBinding: Binding<Bool> {
+        Binding(
+            get: { notifyEnabled },
+            set: { wanted in
+                guard wanted else { notifyEnabled = false; return }
+                Task { notifyEnabled = await AgentWatch.requestPermission() }
+            }
+        )
+    }
+
+    private func alertsCard(palette: AppPalette) -> some View {
+        ElevatedCard(padding: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    iconBadge("bell.badge.fill", color: palette.redline)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("通知", jp: "通知", en: "Notifications"))
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(palette.ink)
+                        Text(lang.t("Agent 做完、或有操作等你回电脑确认时提醒你", jp: "Agent の完了や、PC での確認待ちをお知らせ", en: "When an agent finishes, or an action waits for you at the computer"))
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    LiquidGlassToggle(isOn: notifyBinding, accessibilityLabelText: lang.t("通知", jp: "通知", en: "Notifications"))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Divider().overlay(palette.hairline).padding(.leading, 62)
+
+                HStack(spacing: 12) {
+                    iconBadge("platter.filled.top.iphone", color: palette.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("锁屏与灵动岛", jp: "ロック画面と Dynamic Island", en: "Lock Screen & Dynamic Island"))
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(palette.ink)
+                        Text(lang.t("有 Agent 在干活时显示进度", jp: "Agent の作業中に進捗を表示", en: "Show progress while agents work"))
+                            .font(.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    LiquidGlassToggle(isOn: $liveActivityEnabled, accessibilityLabelText: lang.t("锁屏与灵动岛", jp: "ロック画面と Dynamic Island", en: "Lock Screen & Dynamic Island"))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Text(lang.t("App 关着时，iPhone 会不定时在后台看一眼（通常 15 分钟到几小时一次，由系统决定）。",
+                            jp: "アプリを閉じている間は、iPhone がときどきバックグラウンドで確認します（通常 15 分〜数時間ごと、システムが決定）。",
+                            en: "With the app closed, iPhone checks in the background now and then (usually every 15 minutes to a few hours; iOS decides)."))
+                    .font(.caption2)
+                    .foregroundStyle(palette.inkTertiary)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onChange(of: liveActivityEnabled) { _, on in if !on { AgentWatch.shared.endLiveActivity() } }
+        .accessibilityIdentifier("settings-alerts")
     }
 
     private func privacyCard(palette: AppPalette) -> some View {

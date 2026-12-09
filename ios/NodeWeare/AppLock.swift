@@ -5,7 +5,7 @@ import LocalAuthentication
 /// Face ID / Touch ID (falling back to the device passcode) before showing anything.
 @MainActor
 final class AppLock: ObservableObject {
-    static let storageKey = "nw.appLock"
+    nonisolated static let storageKey = "nw.appLock"
 
     @Published private(set) var locked: Bool
     @Published private(set) var authenticating = false
