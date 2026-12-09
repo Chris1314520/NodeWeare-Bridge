@@ -394,6 +394,21 @@ export class ChatStore {
     return this._decodeMsg(row);
   }
 
+  /** Find an edit's newest owning message without loading the conversation's recent page. */
+  messageIdForTool(conversationId, toolId) {
+    this._toolMessageStmt ??= this.db.prepare(`
+      SELECT m.id FROM messages AS m
+      WHERE m.conversation_id = ? AND m.meta_json IS NOT NULL AND EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(m.meta_json) THEN m.meta_json END, '$.tools') AS tool
+        -- Only arrays have integer keys; primitive entries are not JSON objects.
+        WHERE typeof(tool.key) = 'integer'
+          AND CASE WHEN tool.type = 'object' THEN json_extract(tool.value, '$.id') END = ?
+      )
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1
+    `);
+    return this._toolMessageStmt.get(conversationId, toolId)?.id ?? null;
+  }
+
   listMessages(conversationId, limit = 100) {
     const safeLimit = Math.max(1, Math.min(300, Number(limit) || 100));
     const rows = this.db

@@ -57,11 +57,6 @@ export function createWorkbench({ chatStore, groupRouter, broadcast, dataDir, fo
     return updated;
   }
 
-  /** The message in a conversation whose tool timeline holds `toolId` (newest first). */
-  function messageWithTool(conversationId, toolId) {
-    return chatStore.listMessages(conversationId, 400).reverse().find((m) => m.meta?.tools?.some((t) => t.id === toolId)) || null;
-  }
-
   return {
     terminals,
     journal,
@@ -100,8 +95,8 @@ export function createWorkbench({ chatStore, groupRouter, broadcast, dataDir, fo
         wrap(() => {
           whenIdle(id);
           const res = journal.undo(id, toolId, { force });
-          const msg = messageWithTool(id, toolId);
-          if (msg) patchMessageMeta(msg.id, (meta) => ({ ...meta, tools: meta.tools.map((t) => (t.id === toolId ? { ...t, undone: true } : t)) }));
+          const messageId = chatStore.messageIdForTool(id, toolId);
+          if (messageId) patchMessageMeta(messageId, (meta) => ({ ...meta, tools: meta.tools.map((t) => (t?.id === toolId ? { ...t, undone: true } : t)) }));
           return res;
         }),
 
