@@ -8,6 +8,16 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// The in-app language for code outside the view tree (model errors). Same key as the @AppStorage setting.
+    static var current: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "nw.language") ?? "") ?? .cn
+    }
+
+    /// The in-app language for code outside the view tree (model errors). Same key as the @AppStorage setting.
+    static var current: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "nw.language") ?? "") ?? .cn
+    }
+
     var shortTitle: String {
         switch self {
         case .cn: return "中文"
@@ -18,6 +28,15 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     var accessibilityID: String {
         "lang-\(rawValue)"
+    }
+
+    /// Locale for dates and numbers, so times follow the in-app language rather than the phone's.
+    var locale: Locale {
+        switch self {
+        case .cn: return Locale(identifier: "zh-Hans")
+        case .jp: return Locale(identifier: "ja")
+        case .en: return Locale(identifier: "en")
+        }
     }
 
     func t(_ cn: String, jp: String, en: String) -> String {

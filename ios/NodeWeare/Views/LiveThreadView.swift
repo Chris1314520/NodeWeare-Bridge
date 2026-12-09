@@ -247,7 +247,7 @@ private struct AgentTurn: View {
     private func quotaText(_ quota: LiveQuota) -> String {
         let base = lang.t("额度用完，停在这里", jp: "使用枠の上限で停止", en: "Stopped: out of quota")
         guard let auto = quota.autoResumeAt else { return base }
-        let time = Date(timeIntervalSince1970: auto / 1000).formatted(date: .omitted, time: .shortened)
+        let time = Date(timeIntervalSince1970: auto / 1000).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(lang.locale))
         return base + lang.t(" · \(time) 自动接着做", jp: " · \(time) に自動で続行", en: " · continues at \(time)")
     }
 }

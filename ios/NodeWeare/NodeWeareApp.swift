@@ -58,6 +58,7 @@ struct NodeWeareApp: App {
             .tint(Color(red: 0.106, green: 0.306, blue: 0.847))
             .preferredColorScheme(resolvedAppearance.colorScheme)
             .environment(\.appLanguage, resolvedLanguage)
+            .environment(\.locale, resolvedLanguage.locale)
             .onAppear {
                 guard !didEvaluateColdLaunch else { return }
                 didEvaluateColdLaunch = true

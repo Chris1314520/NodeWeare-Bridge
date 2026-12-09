@@ -135,9 +135,9 @@ struct DevicesView: View {
                 }
 
                 Text(lang.t(
-                    "在 Windows 桌面端打开配对二维码，用手机直接扫描即可开始对话与红线审批，无需打开网页。",
-                    jp: "Windows デスクトップ側でペアリング用 QR コードを開き、iPhone でスキャンするだけでチャットと承認を始められます。",
-                    en: "Open the pairing QR code on your Windows desktop and scan it directly to start chatting and reviewing approvals."
+                    "在电脑上打开配对二维码，用手机扫一下，就能实时看到电脑上的 Agent 在做什么，必要时让它停下。",
+                    jp: "PC でペアリング用 QR コードを開いて iPhone でスキャンすると、PC 上の Agent の作業をリアルタイムで見られ、必要なら止められます。",
+                    en: "Open the pairing QR code on your computer and scan it to watch your agents work live, and stop them if needed."
                 ))
                     .font(.subheadline)
                     .foregroundStyle(palette.inkSecondary)

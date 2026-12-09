@@ -4,11 +4,12 @@ import CryptoKit
 enum RoomError: LocalizedError, Equatable {
     case invalidLink, inaccessibleHost, invalidFrame, tooLarge
     var errorDescription: String? {
+        let lang = AppLanguage.current
         switch self {
-        case .invalidLink: return "配对链接无效，请从电脑重新复制。"
-        case .inaccessibleHost: return "仅支持可信局域网地址或有效 TLS 的中继。"
-        case .invalidFrame: return "无法验证加密消息。"
-        case .tooLarge: return "消息过长，请缩短后重试。"
+        case .invalidLink: return lang.t("配对链接无效，请从电脑重新复制。", jp: "ペアリングリンクが無効です。PC からもう一度コピーしてください。", en: "This pairing link is invalid. Copy it again from the computer.")
+        case .inaccessibleHost: return lang.t("仅支持可信局域网地址或有效 TLS 的中继。", jp: "信頼できる LAN アドレスか、有効な TLS のリレーのみ対応しています。", en: "Only trusted LAN addresses or relays with valid TLS are supported.")
+        case .invalidFrame: return lang.t("无法验证加密消息。", jp: "暗号化メッセージを検証できません。", en: "Could not verify an encrypted message.")
+        case .tooLarge: return lang.t("消息过长，请缩短后重试。", jp: "メッセージが長すぎます。短くしてもう一度お試しください。", en: "The message is too long. Shorten it and try again.")
         }
     }
 }

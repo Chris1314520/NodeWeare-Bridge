@@ -107,7 +107,7 @@ struct ElevatedCard<Content: View>: View {
 struct LiquidGlassToggle: View {
     @Binding var isOn: Bool
     var disabled: Bool = false
-    var accessibilityLabelText: String = "开关"
+    var accessibilityLabelText: String = ""
 
     var body: some View {
         #if compiler(>=6.2)
@@ -129,9 +129,10 @@ struct LiquidGlassToggle: View {
 }
 
 private struct FallbackLiquidGlassToggle: View {
+    @Environment(\.appLanguage) private var lang
     @Binding var isOn: Bool
     var disabled: Bool = false
-    var accessibilityLabelText: String = "开关"
+    var accessibilityLabelText: String = ""
 
     @Environment(\.colorScheme) private var scheme
     @State private var isInteracting = false
@@ -208,8 +209,8 @@ private struct FallbackLiquidGlassToggle: View {
                 }
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabelText)
-        .accessibilityValue(isOn ? "开启" : "关闭")
+        .accessibilityLabel(accessibilityLabelText.isEmpty ? lang.t("开关", jp: "スイッチ", en: "Switch") : accessibilityLabelText)
+        .accessibilityValue(isOn ? lang.t("开启", jp: "オン", en: "On") : lang.t("关闭", jp: "オフ", en: "Off"))
         .accessibilityAddTraits(.isButton)
     }
 }

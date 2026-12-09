@@ -47,6 +47,7 @@ enum TriangleSpinCurve {
 /// Interactive in-app NodeWeare logo: tapping rebounds elastically and plays the exact same
 /// 120° single-edge cubic-bezier whip rotation + angular motion blur as the launch splash.
 struct InteractiveSpinningLogoMark: View {
+    @Environment(\.appLanguage) private var lang
     var size: CGFloat = 56
     var showFrame: Bool = true
     var accessibilityID: String? = nil
@@ -119,8 +120,8 @@ struct InteractiveSpinningLogoMark: View {
             }
         }
         .buttonStyle(SpringPressButtonStyle(scale: 0.86, haptic: false))
-        .accessibilityLabel("NodeWeare 徽标")
-        .accessibilityHint("点击旋转徽标")
+        .accessibilityLabel(lang.t("NodeWeare 徽标", jp: "NodeWeare ロゴ", en: "NodeWeare logo"))
+        .accessibilityHint(lang.t("点击旋转徽标", jp: "タップしてロゴを回転", en: "Tap to spin the logo"))
         .accessibilityIdentifier(accessibilityID ?? "interactive-logo")
     }
 
@@ -153,6 +154,7 @@ struct InteractiveSpinningLogoMark: View {
 /// - Phase 2 (1.06s -> 1.72s): Rack-focus Gaussian blur handoff — the Logo blurs OUT (0 -> 32pt)
 ///   while the background app controls sharpen IN along a matching curve (28pt -> 0pt).
 struct SplashOverlayView: View {
+    @Environment(\.appLanguage) private var lang
     @Binding var backgroundBlur: CGFloat
     @Binding var backgroundScale: CGFloat
     let onFinish: () -> Void
@@ -222,7 +224,7 @@ struct SplashOverlayView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("NodeWeare 启动动画")
+        .accessibilityLabel(lang.t("NodeWeare 启动动画", jp: "NodeWeare 起動アニメーション", en: "NodeWeare launch animation"))
         .accessibilityIdentifier("splash-overlay")
         .onAppear {
             startTime = Date()

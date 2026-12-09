@@ -32,6 +32,7 @@ struct MarkdownBubbleContent: View {
     let text: String
     let palette: AppPalette
     @State private var copiedIndex: Int? = nil
+    @Environment(\.appLanguage) private var lang
 
     private struct Segment: Identifiable {
         let id: Int
@@ -95,7 +96,7 @@ struct MarkdownBubbleContent: View {
                                     if copiedIndex == seg.id { copiedIndex = nil }
                                 }
                             } label: {
-                                Label(copiedIndex == seg.id ? "已复制" : "复制", systemImage: copiedIndex == seg.id ? "checkmark" : "doc.on.doc")
+                                Label(copiedIndex == seg.id ? lang.t("已复制", jp: "コピー済み", en: "Copied") : lang.t("复制", jp: "コピー", en: "Copy"), systemImage: copiedIndex == seg.id ? "checkmark" : "doc.on.doc")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(copiedIndex == seg.id ? palette.online : palette.accent)
                             }
