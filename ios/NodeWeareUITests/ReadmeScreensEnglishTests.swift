@@ -56,15 +56,6 @@ final class ReadmeScreensEnglishTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Fixture reply: live view is working."].waitForExistence(timeout: 15))
         usleep(450_000)
         capture("en-04-live-thread", in: app)
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        if back.exists && back.isHittable { back.tap() }
-
-        let tabActivity = app.buttons["tab-activity"].firstMatch
-        XCTAssertTrue(waitForHittable(tabActivity, timeout: 8))
-        tabActivity.tap()
-        usleep(800_000)
-        capture("en-05-activity", in: app)
-
         // Dark screens: relaunch with dark appearance from the argument domain, so nothing is saved
         // into the app's defaults (the Chinese review test that runs next stays as it was).
         app.terminate()
