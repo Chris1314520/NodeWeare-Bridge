@@ -1,74 +1,138 @@
-# NodeWeare v4.2 (MIT)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
+    <img src="docs/assets/banner-light.webp" alt="NodeWeare — one workspace for every AI agent on every computer" width="100%">
+  </picture>
+</p>
 
-**One workspace for every AI agent on every computer — with a human on the redline.**
-**一个工作台，连起每台电脑上的 AI Agent；高危操作停在红线前，等你批准。**
+<p align="center">
+  <a href="https://github.com/Chris1314520/NodeWeare-Bridge/releases/latest"><img src="https://img.shields.io/github/v/release/Chris1314520/NodeWeare-Bridge?color=1b4ed8&label=release" alt="Release"></a>
+  <a href="https://github.com/Chris1314520/NodeWeare-Bridge/actions/workflows/windows-check.yml"><img src="https://github.com/Chris1314520/NodeWeare-Bridge/actions/workflows/windows-check.yml/badge.svg" alt="Windows build"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20iOS-27272a" alt="Platform">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27272a" alt="MIT"></a>
+</p>
 
-> Early and moving fast: the desktop layout follows Claude Code / Codex, and things will keep changing.
-> Issues and ideas are welcome.
+<p align="center">
+  <a href="#download">Download</a> · <a href="#what-it-does">Features</a> · <a href="#watch-from-your-phone">Phone</a> · <a href="#the-redline">The redline</a> · <a href="#run-from-source">Run from source</a>
+</p>
 
-- **Agents that work, not just chat** — give Claude Code, Codex or another local agent a goal. With no folder picked it works on *this computer*; pick a project folder (optionally an **isolated git worktree**) to work on code. Every step shows live: to-do list, sub-agents, tool calls, compaction notices, quota stops with automatic "continue" once the quota is back.
-- **Workbench panels** — per-conversation terminal (PowerShell), file browser, a browser panel for your local dev server, and a changes panel with diff, commit, branches, push and pull requests (via `gh`).
-- **Safe edits** — undo a single edit the agent made, or go back to how the folder was *before this turn* (byte-exact checkpoints that never touch your branch or index). Three permission modes: *Supervised*, *Auto edits* (default), *Full access*; the **redline is mode-independent** — destructive or secret-touching actions always wait for a human.
-- **Composer** — attachments and pasted screenshots, `@file`, `/commands` (yours from Claude / Codex too), plan mode (`Shift+Tab`).
-- **Roles and group chats** — custom personas on top of any engine; multi-agent groups (`@directed` / round-robin / auto-pick / `handoff`); pull agents from other PCs over E2EE.
-- **Native iOS companion** — SwiftUI, CryptoKit, Keychain, QR pairing. **Watch the agents on your computer work live** (to-dos, steps, streaming replies) and stop a turn; the phone never sends work or approves. See [iOS setup](./ios/README.md).
-- **Zero-knowledge relay** — AES-256-GCM end to end; the key lives only in the pairing link's `#fragment`.
+<br>
 
-## Quick start
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
+    <img src="docs/assets/hero-light.webp" alt="NodeWeare desktop: chats and projects on the left, the agent's to-do list and steps in the middle, the files it changed on the right" width="100%">
+  </picture>
+</p>
 
-Requires Node.js ≥ 22.12 for development. Windows users can double-click `Start-NodeWeare-Bridge.cmd`; the desktop launches as an Electron window, not a browser. Or use the packaged executable.
+**NodeWeare** puts Claude Code, Codex and other local agents into one desktop workspace. Give an agent a goal and it works on this computer or in a project folder; every step and every changed file shows up live, and any of it can be undone. Destructive or secret-touching actions stop at the **redline** in every mode and wait for you. The phone app watches; it never sends work. Connections are end-to-end encrypted, so the relay never sees content.
+
+> Early and moving fast: the layout follows Claude Code / Codex and will keep changing. Issues and ideas are welcome.
+
+## Watch it work
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Demo: after a request, the agent lists its to-dos, starts a sub-agent to find files, runs the tests and edits a file; the right panel shows the change" width="100%">
+</p>
+
+<p align="center"><sub>The demo uses the built-in <code>Sim-Coder [Demo]</code> agent: it costs no quota and only appends a line to a demo file.</sub></p>
+
+## Download
+
+| Platform | How |
+| --- | --- |
+| **Windows** | Get `NodeWeare-…-win32-x64.zip` from the [latest release](https://github.com/Chris1314520/NodeWeare-Bridge/releases/latest), unzip, run `NodeWeare.exe`. Portable, no installer.<br>It is unsigned, so SmartScreen may ask you to confirm (*More info → Run anyway*). |
+| **iPhone / iPad** | Build it with Xcode for now; see the [iOS README](./ios/README.md). |
+
+For Claude Code or Codex to do work, install and sign in to their own CLIs on the computer. NodeWeare uses **your own account and setup** (subscription, CLAUDE.md, skills, MCP). To just look around, the bundled `Sim-Coder [Demo]` agent needs no account.
+
+## What it does
+
+### Agents that work, not just chat
+
+- With no folder picked, an agent works on **this computer**; pick a project folder to work on code, optionally in an **isolated workspace** (its own git worktree branch, never your checked-out one).
+- Every step shows live: to-do list, sub-agents, tool calls, context compaction, and a pause when the quota runs out, with an automatic "continue" once it is back.
+- The composer takes attachments and pasted screenshots, `@file`, `/commands` (your own Claude / Codex commands and skills too) and plan mode (`Shift+Tab`).
+
+### Changes you can see and take back
+
+- Undo a **single edit** from its card, or **go back to before this turn** (byte-exact checkpoints that never touch your branch or index).
+- The workbench panel: **To-dos · Process · Changes** (diff, commit, branches, push, pull requests) **· Terminal · Files · Browser** (preview your local dev server).
+
+### Keyboard first, undo instead of confirm
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/palette-dark.webp">
+        <img src="docs/assets/palette-light.webp" alt="Ctrl+K command palette">
+      </picture>
+      <p><b>Ctrl+K command palette</b>: what you can do with the open conversation comes first, each with its shortcut; start with <code>&gt;</code> for actions only. <b>Ctrl+F</b> searches the whole conversation, <b>Ctrl+B</b> hides the sidebar.</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-dark.webp">
+        <img src="docs/assets/home-light.webp" alt="New conversation">
+      </picture>
+      <p><b>Start with one sentence</b>: pick an agent, where it works (this computer or a project folder) and a permission mode, then write the first instruction.</p>
+    </td>
+  </tr>
+</table>
+
+- Deleting a conversation or resetting settings happens at once, with **Undo** (or **Ctrl+Z**) instead of a confirmation dialog. Renames show immediately and roll back if they fail.
+- Right-click in the sidebar for an in-place menu, **F2** to rename in place. Search, copy and export cover the **whole conversation**, not just the latest few hundred messages.
+- A clean, Mac-like window: no title bar or menu bar, and scrollbars only while you scroll.
+
+### Roles, groups and other computers
+
+- Custom personas on top of any engine; multi-agent group chats (`@directed` / round-robin / auto-pick / `handoff`).
+- Pull in **agents on other computers** over end-to-end encryption. A shared Claude Code / Codex opens **one folder, read-only**: read tools only, no shell, no edits, no network, no secret files.
+
+## Watch from your phone
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/ios-devices.webp" width="190" alt="Devices"><br><sub>Pair a computer by QR</sub></td>
+    <td align="center"><img src="docs/assets/ios-live.webp" width="190" alt="Live list"><br><sub>Every conversation, busy first, searchable</sub></td>
+    <td align="center"><img src="docs/assets/ios-thread.webp" width="190" alt="Live conversation"><br><sub>To-dos, steps, changed files, live</sub></td>
+    <td align="center"><img src="docs/assets/ios-settings-dark.webp" width="190" alt="Settings, dark"><br><sub>Notifications, app lock, light and dark</sub></td>
+  </tr>
+</table>
+
+A native iOS / iPadOS companion (SwiftUI, CryptoKit, Keychain, QR pairing). The phone **watches** every agent on your computers and can **stop** a turn; it **cannot send work or approve** redline actions.
+
+- Search and filter conversations by project, or list **all your computers** together.
+- Each turn shows its to-dos, sub-agents, tool steps, a read-only list of **changed files**, and a countdown when it stopped for quota.
+- **Notifications** when an agent finishes or an action waits for you at the computer, a **home-screen widget**, and a **Lock Screen / Dynamic Island** card while agents work. With the app closed, iOS checks in the background now and then; there is no push server.
+- Optional **Face ID app lock**, and a side-by-side layout on **iPad**.
+
+Live frames are encrypted and never stored by the relay; turn the live view off under *Settings → Devices & security* on the desktop.
+
+## The redline
+
+- **The redline does not depend on the mode**: recursive deletes, force pushes, secret files, publishing and privilege changes (HIGH / CRITICAL) always wait for a human on the desktop. A phone can reject them but never approve.
+- Three permission modes: **Supervised**, **Auto edits** (default), **Full access**. Every Claude tool call goes through NodeWeare's policy, even calls your own Claude settings would auto-allow; Codex maps onto its OS sandbox (read-only / workspace-write).
+- **Zero-knowledge relay**: AES-256-GCM end to end; the key lives only in the pairing link's `#fragment`.
+- The admin API binds to `127.0.0.1` and checks local origins; agent-running requests carry an authenticated send time, so stale or replayed requests are refused.
+- *Settings → Pairing → Reset pairing* rotates the room key and disconnects every paired device.
+- Known limit: every device holding the pairing link shares one room key, so a paired computer could impersonate the phone role. **Give pairing links only to devices you own.**
+
+## Run from source
+
+Requires Node.js ≥ 22.12. On Windows you can also double-click `Start-NodeWeare-Bridge.cmd`.
 
 ```bash
-npm run setup          # reproducible install + desktop build
-npm start              # desktop app, this PC only
-npm run start:lan      # desktop app with trusted-LAN relay
-npm run package:win    # portable Windows x64 bundle under dist/desktop/
+npm run setup          # install and build the desktop UI
+npm start              # desktop app, this computer only
+npm run start:lan      # desktop app, phones on the same LAN can connect
+npm run package:win    # portable Windows x64 build in dist/desktop/
+npm test               # backend, crypto, security and relay tests
 ```
 
-Switch between loopback-only and trusted LAN under **Devices & phone** in the desktop app (on macOS also in the **连接 / Connection** menu); it restarts after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The web phone client has been removed; `/m/` only shows a hint to open the native iOS app. The pairing link format is unchanged.
+Switch between *this computer only* and *trusted LAN* under **More → Devices & phone** in the desktop app (on macOS also in the **Connection** menu); it restarts after you confirm. The headless service is `npm run host` or `npm run host:lan`.
 
-### Coding tasks
-
-- **New conversation**: pick an agent, then *This computer* (default, works in your home folder) or a project folder (native picker), optionally *Isolated workspace* (a `git worktree` on branch `nodeweare/<task>` under the NodeWeare data dir), a permission mode and the first instruction.
-- Claude runs through the official Claude Agent SDK using **your own installed, signed-in `claude`** (your subscription, CLAUDE.md, skills, MCP). A PreToolUse hook puts every tool call through NodeWeare's policy, even calls your own Claude settings would auto-allow.
-- Codex runs through `codex exec --json` with `resume`; permission modes map to its OS sandbox (`read-only` / `workspace-write`) and the redline checks the prompt before the turn.
-- **Changes** opens the file list and diff of the task workspace and commits to its branch. Merging back is left to you (the branch name is shown).
-- **⋯ → Fresh context** (or `/clear`) forgets the agent session so the next message starts over.
-- Each edit card has **Undo**; each reply in a git project has **Go back to before this turn**.
-
-### Remote read-only agents
-
-In Settings → Local agents, turning on sharing for Claude Code or Codex asks for **one folder**. Paired PCs and phones can then ask that agent about the folder, but the session is read-only: only read tools, only paths inside the folder, no shell, no edits, no network, no secret files. Chat-only agents (Ollama, OpenAI-compatible APIs, simulator) are shared as before.
-
-### Workspace features
-
-- Sidebar with pinned items, project tree, group chats and *This computer*; right-click a chat to pin, rename in place or delete it.
-- Ctrl+K is a command palette (search chats and agents, or run actions — the open conversation's first; `>` for actions only); Ctrl+F searches the open conversation; Ctrl+B hides the sidebar; Ctrl+, opens settings.
-- Deleting a conversation or resetting settings happens at once with **Undo** (button or Ctrl+Z) instead of a confirmation dialog; renames show immediately and roll back if the host refuses.
-- Conversations support pinning, renaming and per-conversation drafts; search, copy and Markdown export cover the entire history, not just the loaded tail.
-- The iOS client supports saved computers, verified sync status, the live view of every conversation (busy ones first), stop, and host activity. Live view can be switched off in Settings → Devices & security.
-- The desktop pairing panel displays the connection scope and can switch the relay to trusted LAN so a phone can reach it. Pairing links contain the shared room key; do not publish them.
-
-## Layout
-
-```
-src/
-  host-server.mjs        composition root (admin + public listeners)
-  host/                  http guard · route table · SSE hub · approval gate · phone bridge
-  orchestrator/          conversations (SQLite) · group router · remote PCs
-  providers/             local agent discovery + execution (Windows npm-shim aware)
-  local-relay.mjs        E2EE WebSocket relay (bounded, replay-safe)
-  static-files.mjs       serves ui/ build on localhost; native-client pairing landing page
-ui/                      desktop UI (React + Vite)       -> web-dist/
-desktop/                 Electron desktop launcher
-ios/                     native SwiftUI iPhone / iPad client + tests
-cloud-relay/             optional Cloudflare Worker relay
-DESIGN.md                shared design tokens & motion rules
-```
-
-## iOS builds
-
-On macOS use Xcode and XcodeGen:
+iOS needs Xcode and XcodeGen on macOS:
 
 ```bash
 cd ios
@@ -76,24 +140,31 @@ xcodegen generate
 open NodeWeare.xcodeproj
 ```
 
-See [iOS README](./ios/README.md) for signing, simulator tests and phone pairing. Windows cannot compile or sign an IPA; GitHub Actions provides a macOS simulator test workflow.
+See the [iOS README](./ios/README.md) for signing, simulator tests and pairing. Windows cannot compile or sign an IPA; GitHub Actions runs the macOS simulator tests.
 
-See [v2.2 verification and distribution notes](./docs/RELEASE-2.2.md) for the locally tested Windows package, CI workflow and the remaining iOS release checks.
+<details>
+<summary><b>Layout</b></summary>
 
-## Security model
-
-- Admin API binds to `127.0.0.1` and checks local request origins and JSON mutations. These checks are not a substitute for a separate authenticated operator session.
-- Agent-running requests carry an authenticated send time; the host rejects stale requests and maintains durable task identity to prevent duplicate execution.
-- Remote callers never get write or shell access: chat-only providers are shared as chat, and Claude Code / Codex only as read-only sessions confined to an explicitly shared folder (enforced per tool call for Claude, by Codex's `read-only` sandbox for Codex).
-- The phone's live view is read-only plus *stop*; its frames are encrypted, never stored by the relay, and a stop carries an authenticated send time so stale replays are refused.
-- Local coding tasks: every tool call goes through the permission mode, and HIGH / CRITICAL actions (recursive deletes, force pushes, secret files, publishing, privilege changes) always need a human on the desktop. Phones may reject but not approve them.
-- Settings → Pairing → **Reset pairing** rotates the room key and disconnects every paired device.
-- Known limit: every device holding the pairing link shares one room key, so a paired PC could impersonate the phone role. Give pairing links only to devices you own.
-
-## Verify
-
-```bash
-npm test
+```
+src/
+  host-server.mjs        composition root (admin + public listeners)
+  host/                  http guard · routes · SSE hub · approval gate · phone bridge
+  orchestrator/          conversations (SQLite) · group router · remote PCs
+  providers/             local agent discovery + execution (Windows npm-shim aware)
+  agents/                progress, plan mode, commands, demo session
+  workspace/             checkpoints, edit journal, file browser, git remote
+  local-relay.mjs        E2EE WebSocket relay (bounded, replay-safe)
+ui/                      desktop UI (React + Vite)       -> web-dist/
+desktop/                 Electron desktop shell
+ios/                     native SwiftUI iPhone / iPad client + tests
+cloud-relay/             optional Cloudflare Worker relay
+DESIGN.md                shared design tokens & motion rules
 ```
 
-See [docs/UPSTREAM-REFERENCES.md](./docs/UPSTREAM-REFERENCES.md) for license boundaries and attributions.
+</details>
+
+## Credits and license
+
+Designed, built and tested by [@Chris1314520](https://github.com/Chris1314520) together with **Claude** (Anthropic). License boundaries and attributions for upstream projects: [docs/UPSTREAM-REFERENCES.md](./docs/UPSTREAM-REFERENCES.md).
+
+Released under the [MIT](LICENSE) license.
