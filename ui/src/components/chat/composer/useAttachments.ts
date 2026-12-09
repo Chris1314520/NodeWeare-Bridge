@@ -46,7 +46,12 @@ export function useAttachments(conversationId: string) {
   const { t, actions } = useStore();
   const [items, setItems] = useState<PendingAttachment[]>([]);
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  // Keep event handlers and upload callbacks in sync even before React renders.
+  const updateItems = useCallback((update: (list: PendingAttachment[]) => PendingAttachment[]) => {
+    const next = update(itemsRef.current);
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
 
   // Previews are object URLs: free them when the composer goes away.
   useEffect(
@@ -56,7 +61,7 @@ export function useAttachments(conversationId: string) {
     [],
   );
 
-  const patch = (key: string, next: Partial<PendingAttachment>) => setItems((list) => list.map((it) => (it.key === key ? { ...it, ...next } : it)));
+  const patch = (key: string, next: Partial<PendingAttachment>) => updateItems((list) => list.map((it) => (it.key === key ? { ...it, ...next } : it)));
 
   const add = useCallback(
     (files: Iterable<File>) => {
@@ -79,17 +84,27 @@ export function useAttachments(conversationId: string) {
           previewUrl: image ? URL.createObjectURL(file) : null,
           status: 'uploading',
         };
-        setItems((cur) => [...cur, item]);
+        updateItems((cur) => [...cur, item]);
+        const stillAttached = () => itemsRef.current.some((it) => it.key === item.key);
         readBase64(file)
-          .then((data) => api.uploadAttachment(conversationId, { name, mime: item.mime, data }))
-          .then(({ attachment }) => patch(item.key, { status: 'ready', id: attachment.id, kind: attachment.kind }))
+          .then(async (data) => {
+            if (!stillAttached()) return;
+            const { attachment } = await api.uploadAttachment(conversationId, { name, mime: item.mime, data });
+            if (!stillAttached()) {
+              // The chip was removed while the request was on the wire. It never belonged to a message.
+              await api.deleteAttachment(attachment.id).catch(() => {});
+              return;
+            }
+            patch(item.key, { status: 'ready', id: attachment.id, kind: attachment.kind });
+          })
           .catch((err) => {
+            if (!stillAttached()) return;
             patch(item.key, { status: 'error' });
             actions.toast(format(t.attachFailed, { name, error: err?.message || String(err) }), 'error');
           });
       }
     },
-    [conversationId, actions, t],
+    [conversationId, actions, t, updateItems],
   );
 
   const remove = useCallback((key: string) => {
@@ -97,14 +112,14 @@ export function useAttachments(conversationId: string) {
     if (!it) return;
     if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
     if (it.id) api.deleteAttachment(it.id).catch(() => {});
-    setItems((list) => list.filter((x) => x.key !== key));
-  }, []);
+    updateItems((list) => list.filter((x) => x.key !== key));
+  }, [updateItems]);
 
   /** After sending: the files now belong to the message, so only the previews are dropped. */
   const clear = useCallback(() => {
     for (const it of itemsRef.current) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl);
-    setItems([]);
-  }, []);
+    updateItems(() => []);
+  }, [updateItems]);
 
   return {
     items,
