@@ -10,6 +10,8 @@ export type MessageTouches = ReadonlyMap<string, Touch>;
 export function createMessageLoader(
   fetchPage: (id: string) => Promise<{ messages: ChatMessage[] }>,
   receive: (id: string, messages: ChatMessage[], touched: MessageTouches) => void,
+  /** The newest load for this chat failed (not called for superseded loads). */
+  fail: (id: string) => void = () => {},
 ) {
   const pending = new Map<string, Map<string, Touch>>();
   return {
@@ -18,7 +20,10 @@ export function createMessageLoader(
       pending.set(id, touched);
       try {
         const page = await fetchPage(id).catch(() => null);
-        if (page && pending.get(id) === touched) receive(id, page.messages, touched);
+        if (pending.get(id) === touched) {
+          if (page) receive(id, page.messages, touched);
+          else fail(id);
+        }
       } finally {
         if (pending.get(id) === touched) pending.delete(id);
       }

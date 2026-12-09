@@ -299,7 +299,7 @@ export function useSections(): Section[] {
           </Row>
         )),
         item('license', t.license, undefined, <Row icon={Scale} color="gray" title={t.license} value="MIT" />),
-        item('reset', t.resetAllSettings, undefined, <Row icon={RotateCcw} color="red" danger title={t.resetAllSettings} onClick={() => window.confirm(t.resetAllConfirm) && actions.resetSettings(null)} />),
+        item('reset', t.resetAllSettings, undefined, <Row icon={RotateCcw} color="red" danger title={t.resetAllSettings} onClick={() => actions.resetSettings(null)} />),
       ],
     },
   ];

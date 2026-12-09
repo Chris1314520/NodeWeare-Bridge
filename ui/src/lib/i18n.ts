@@ -402,13 +402,14 @@ import { v31Strings, type V31Key } from './i18n-v31';
 import { v4Strings, type V4Key } from './i18n-v4';
 import { v41Strings, type V41Key } from './i18n-v41';
 import { v42Strings, type V42Key } from './i18n-v42';
+import { v43Strings, type V43Key } from './i18n-v43';
 
-export type Dict = BaseDict & Record<V3Key, string> & Record<V31Key, string> & Record<V4Key, string> & Record<V41Key, string> & Record<V42Key, string>;
+export type Dict = BaseDict & Record<V3Key, string> & Record<V31Key, string> & Record<V4Key, string> & Record<V41Key, string> & Record<V42Key, string> & Record<V43Key, string>;
 
 export const dictionaries: Record<'zh' | 'en' | 'ja', Dict> = {
-  zh: { ...zh, ...v3Strings(0), ...v31Strings(0), ...v4Strings(0), ...v41Strings(0), ...v42Strings(0) },
-  en: { ...en, ...v3Strings(1), ...v31Strings(1), ...v4Strings(1), ...v41Strings(1), ...v42Strings(1) },
-  ja: { ...ja, ...v3Strings(2), ...v31Strings(2), ...v4Strings(2), ...v41Strings(2), ...v42Strings(2) },
+  zh: { ...zh, ...v3Strings(0), ...v31Strings(0), ...v4Strings(0), ...v41Strings(0), ...v42Strings(0), ...v43Strings(0) },
+  en: { ...en, ...v3Strings(1), ...v31Strings(1), ...v4Strings(1), ...v41Strings(1), ...v42Strings(1), ...v43Strings(1) },
+  ja: { ...ja, ...v3Strings(2), ...v31Strings(2), ...v4Strings(2), ...v41Strings(2), ...v42Strings(2), ...v43Strings(2) },
 };
 export type Lang = 'zh' | 'en' | 'ja';
 

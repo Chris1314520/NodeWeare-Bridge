@@ -3,7 +3,7 @@
  * more), then pinned chats, the project tree (each folder with its coding chats), groups and plain
  * chats, and the account / device menu at the bottom.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
@@ -27,10 +27,11 @@ import { format } from '../lib/i18n';
 import { groupProjects, projectPathOf, type Project } from '../lib/projects';
 import { useStore } from '../state/store';
 import type { Conversation } from '../types';
-import { MoreMenu, type MenuItem } from '../components/MoreMenu';
+import { ContextMenu, MoreMenu, type MenuItem } from '../components/MoreMenu';
 import { AgentMark, IconButton } from '../components/primitives';
 import { SpinningLogo } from '../components/Logo';
 import { useShell } from './shell-context';
+import { useConversationActions } from './conversation-actions';
 
 const PREVIEW_LIMIT = 5;
 
@@ -64,20 +65,74 @@ function Section({ title, children, action, storageKey }: { title: string; child
   );
 }
 
-/** One conversation row: running / waiting state, title, and (for chats) who it is with. */
+/** Renames a sidebar row where it is: Enter or leaving the field saves, Esc cancels. */
+function InlineRename({ conv, onDone, indent }: { conv: Conversation; onDone: () => void; indent: boolean }) {
+  const { actions, t } = useStore();
+  const [name, setName] = useState(conv.name);
+  const done = useRef(false);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const next = name.trim();
+    if (save && next && next !== conv.name) void actions.renameConversation(conv.id, next);
+    onDone();
+  };
+  return (
+    <input
+      autoFocus
+      className={`sb-rename input input-sm ${indent ? 'is-indented' : ''}`}
+      aria-label={t.rename}
+      maxLength={64}
+      value={name}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setName(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) finish(true);
+        else if (e.key === 'Escape') finish(false);
+      }}
+    />
+  );
+}
+
+/**
+ * One conversation row: running / waiting state, title, and (for chats) who it is with.
+ * Right-click (or Shift+F10 / the menu key) opens its actions right here; rename edits in place.
+ */
 function ThreadRow({ conv, indent = false, showAgent = false }: { conv: Conversation; indent?: boolean; showAgent?: boolean }) {
   const { state, actions, nav, t } = useStore();
+  const conversationActions = useConversationActions();
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const rowRef = useRef<HTMLButtonElement>(null);
   const active = nav === 'chat' && state.activeId === conv.id;
   const busy = Boolean(state.busy[conv.id]);
   const waiting = state.turns.waiting.some((w) => w.conversationId === conv.id);
   const agent = conv.kind !== 'group' ? conv.members[0] : null;
+  if (renaming) return <InlineRename conv={conv} indent={indent} onDone={() => { setRenaming(false); requestAnimationFrame(() => rowRef.current?.focus()); }} />;
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    // A keyboard-opened menu (Shift+F10) has no pointer position: anchor it under the row.
+    const box = rowRef.current?.getBoundingClientRect();
+    setMenuAt(e.clientX || e.clientY || !box ? { x: e.clientX, y: e.clientY } : { x: box.left + 24, y: box.bottom });
+  };
   return (
+    <>
     <button
+      ref={rowRef}
       type="button"
-      className={`sb-thread ${indent ? 'is-indented' : ''} ${active ? 'is-on' : ''} ${conv.unread && !active ? 'is-unread' : ''}`}
+      className={`sb-thread ${indent ? 'is-indented' : ''} ${active ? 'is-on' : ''} ${conv.unread && !active ? 'is-unread' : ''} ${menuAt ? 'is-menu' : ''}`}
       aria-current={active ? 'true' : undefined}
+      aria-haspopup="menu"
       title={conv.name}
       onClick={() => actions.openConversation(conv.id)}
+      onContextMenu={openMenu}
+      onKeyDown={(e) => {
+        if (e.key === 'F2') {
+          e.preventDefault();
+          setRenaming(true);
+        }
+      }}
     >
       {showAgent && agent ? (
         <AgentMark agent={agent} size={18} />
@@ -97,6 +152,16 @@ function ThreadRow({ conv, indent = false, showAgent = false }: { conv: Conversa
         <span className="sb-dot" aria-hidden />
       ) : null}
     </button>
+    <ContextMenu
+      at={menuAt}
+      label={conv.name}
+      items={conversationActions(conv, 'sidebar', () => setRenaming(true))}
+      onClose={() => {
+        setMenuAt(null);
+        rowRef.current?.focus({ preventScroll: true });
+      }}
+    />
+    </>
   );
 }
 

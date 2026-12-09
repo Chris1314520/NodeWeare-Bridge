@@ -10,6 +10,8 @@ export interface Toast {
   id: number;
   text: string;
   tone: 'info' | 'error';
+  /** One reversing action (Undo). Toasts with an action always show and stay a little longer. */
+  action?: { label: string; run: () => void };
 }
 
 export interface State {
@@ -23,6 +25,8 @@ export interface State {
   conversations: Conversation[];
   busy: Record<string, true>;
   messages: Record<string, ChatMessage[]>;
+  /** Conversations whose first load is still on its way, or failed (never "no messages yet" by mistake). */
+  loading: Record<string, 'pending' | 'failed'>;
   approvals: ApprovalItem[];
   /** Recently decided approvals, kept briefly so their card can animate out. */
   settling: Record<string, 'approved' | 'rejected'>;
@@ -47,6 +51,7 @@ export const initialState: State = {
   conversations: [],
   busy: {},
   messages: {},
+  loading: {},
   approvals: [],
   settling: {},
   activeId: null,
@@ -62,6 +67,8 @@ export type Action =
   | { type: 'online'; online: boolean }
   | { type: 'select'; id: string | null }
   | { type: 'messages'; id: string; messages: ChatMessage[]; touched: MessageTouches }
+  | { type: 'messages.failed'; id: string }
+  | { type: 'messages.retry'; id: string }
   | { type: 'toast'; toast: Toast }
   | { type: 'toast.dismiss'; id: number }
   | { type: 'approval.settled'; id: string }
@@ -205,7 +212,17 @@ export function reducer(state: State, action: Action): State {
       return { ...state, online: action.online };
     case 'select':
       if (!action.id || state.messages[action.id]) return { ...state, activeId: action.id };
-      return { ...state, activeId: action.id, messages: { ...state.messages, [action.id]: [] } };
+      return {
+        ...state,
+        activeId: action.id,
+        messages: { ...state.messages, [action.id]: [] },
+        loading: { ...state.loading, [action.id]: 'pending' },
+      };
+    case 'messages.retry':
+      return { ...state, loading: { ...state.loading, [action.id]: 'pending' } };
+    case 'messages.failed':
+      // Only a conversation with nothing to show yet needs a failure state; a stale cache stays readable.
+      return state.loading[action.id] ? { ...state, loading: { ...state.loading, [action.id]: 'failed' } } : state;
     case 'messages': {
       // Merge, don't replace: keep live streamed content for in-flight rows and SSE messages that arrived mid-fetch.
       const existingById = new Map((state.messages[action.id] || []).map((m) => [m.id, m]));
@@ -231,7 +248,8 @@ export function reducer(state: State, action: Action): State {
       });
       const liveOnly = (state.messages[action.id] || []).filter((m) => !fetchedIds.has(m.id));
       const merged = [...normalized, ...liveOnly].sort((x, y) => x.createdAt - y.createdAt);
-      return { ...state, messages: { ...state.messages, [action.id]: merged } };
+      const { [action.id]: _loaded, ...loading } = state.loading;
+      return { ...state, loading, messages: { ...state.messages, [action.id]: merged } };
     }
     case 'toast':
       return { ...state, toasts: [...state.toasts.slice(-2), action.toast] };

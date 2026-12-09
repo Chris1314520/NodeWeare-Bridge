@@ -754,3 +754,33 @@
 :root[data-motion='reduce'] :is(.sidebar, .palette, .home-hero, .home .composer) {
   animation: none;
 }
+
+/* ---------- v4.3: menus where the object is, rename in place ---------- */
+.menu.is-context {
+  position: fixed;
+  right: auto;
+  z-index: 70;
+  transform-origin: top left;
+}
+.sb-thread.is-menu {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sb-rename {
+  width: 100%;
+  height: 32px;
+  font-size: 13.5px;
+}
+.sb-rename.is-indented {
+  width: calc(100% - 23px);
+  margin-left: 23px;
+}
+
+/* Command palette: actions show their shortcut, destructive ones their tone */
+.palette-row .palette-keys {
+  opacity: 1;
+}
+.palette-row.is-danger .palette-title,
+.palette-row.is-danger .palette-icon {
+  color: var(--redline-ink);
+}

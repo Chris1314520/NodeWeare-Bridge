@@ -10,6 +10,7 @@ import { Sidebar } from './shell/Sidebar';
 import { SearchPalette } from './shell/SearchPalette';
 import { ShellContext, type HomePreset, type ShellActions } from './shell/shell-context';
 import { useShortcuts } from './shell/useShortcuts';
+import { sendChatCommand } from './shell/chat-commands';
 import { ChatView } from './components/chat/ChatView';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/AgentsPage';
@@ -73,6 +74,8 @@ export function App() {
   useShortcuts({
     newChat: () => openHome(),
     palette: () => setPaletteOpen(true),
+    // Search inside the open conversation; with none open, the palette searches everything.
+    find: () => (nav === 'chat' && state.activeId ? sendChatCommand(state.activeId, 'search') : setPaletteOpen(true)),
     settings: () => actions.setNav('settings'),
     sidebar: toggleSidebar,
   });

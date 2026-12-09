@@ -36,10 +36,14 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+/** `signal` cancels a read; `keepalive` lets a write finish while the window is closing. */
+type RequestOptions = { signal?: AbortSignal; keepalive?: boolean };
+
+async function request<T>(method: string, path: string, body?: unknown, { signal, keepalive }: RequestOptions = {}): Promise<T> {
   const res = await fetch(path, {
     method,
     signal,
+    keepalive,
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(body),
   });
@@ -99,14 +103,14 @@ export const api = {
     request<{ conversation: Conversation }>('POST', '/api/conversations/group', g),
   updateConversation: (id: string, patch: GroupPatch) =>
     request<{ conversation: Conversation }>('PATCH', `/api/conversations/${enc(id)}`, patch),
-  deleteConversation: (id: string) => request('DELETE', `/api/conversations/${enc(id)}`),
+  deleteConversation: (id: string, keepalive = false) => request('DELETE', `/api/conversations/${enc(id)}`, undefined, { keepalive }),
   messages: (id: string) => request<{ messages: ChatMessage[] }>('GET', `/api/conversations/${enc(id)}/messages`),
   /** Older messages page by page (newest first); `q` filters on the host so non-matches never travel. */
   history: (id: string, before: string | null, query: string, signal: AbortSignal) => {
     const params = new URLSearchParams();
     if (before !== null) params.set('before', before);
     if (query) params.set('q', query);
-    return request<{ messages: ChatMessage[]; nextBefore: string | null }>('GET', `/api/conversations/${enc(id)}/history?${params}`, undefined, signal);
+    return request<{ messages: ChatMessage[]; nextBefore: string | null }>('GET', `/api/conversations/${enc(id)}/history?${params}`, undefined, { signal });
   },
   send: (id: string, content: string, replyToId: string | null = null, extra: SendExtras = {}) =>
     request('POST', `/api/conversations/${enc(id)}/messages`, {

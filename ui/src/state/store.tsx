@@ -12,6 +12,7 @@ import { dictionaries, format, type Dict, type Lang } from '../lib/i18n';
 import type { AgentInfo, Conversation, Effort, GroupMode, GroupPatch, PermissionMode, PersonaInput, Settings } from '../types';
 import { initialState, reducer, type State } from './reducer';
 import { createMessageLoader } from './message-loader';
+import { createDeferredDeletes, UNDO_MS } from './deferred-deletes';
 import { applyDocumentSettings, cacheSettings, resolveLang } from './settings';
 import { notify, windowIsBackground } from './notify';
 import { AvatarContext, avatarMap } from './avatars';
@@ -92,11 +93,12 @@ function useWorkspace() {
   tRef.current = t;
   const toastSeq = useRef(0);
 
-  const toast = (text: string, tone: 'info' | 'error' = 'info') => {
-    if (tone === 'info' && !stateRef.current.settings['notifications.toasts']) return;
+  /** A toast with an Undo action always shows (it is the only way back) and stays for the undo window. */
+  const toast = (text: string, tone: 'info' | 'error' = 'info', action?: { label: string; run: () => void }) => {
+    if (tone === 'info' && !action && !stateRef.current.settings['notifications.toasts']) return;
     const id = ++toastSeq.current;
-    dispatch({ type: 'toast', toast: { id, text, tone } });
-    setTimeout(() => dispatch({ type: 'toast.dismiss', id }), tone === 'error' ? 5200 : 2800);
+    dispatch({ type: 'toast', toast: { id, text, tone, action } });
+    setTimeout(() => dispatch({ type: 'toast.dismiss', id }), action ? UNDO_MS : tone === 'error' ? 5200 : 2800);
   };
 
   /** Runs an API call and turns failures into an error toast. */
@@ -111,9 +113,17 @@ function useWorkspace() {
     }
   }
 
-  const messageLoader = useMemo(() => createMessageLoader(api.messages, (id, messages, touched) => {
-    dispatch({ type: 'messages', id, messages, touched });
-  }), []);
+  const messageLoader = useMemo(() => createMessageLoader(
+    api.messages,
+    (id, messages, touched) => dispatch({ type: 'messages', id, messages, touched }),
+    (id) => dispatch({ type: 'messages.failed', id }),
+  ), []);
+
+  const deletes = useMemo(() => createDeferredDeletes((id, keepalive) => api.deleteConversation(id, keepalive)), []);
+  useEffect(() => {
+    window.addEventListener('pagehide', deletes.flush);
+    return () => window.removeEventListener('pagehide', deletes.flush);
+  }, [deletes]);
 
   const select = async (id: string | null) => {
     dispatch({ type: 'select', id });
@@ -156,6 +166,8 @@ function useWorkspace() {
       const data = await api.bootstrap().catch(() => null);
       if (!data || disposed) return;
       dispatch({ type: 'bootstrap', data });
+      // A snapshot still lists conversations whose delete is waiting out its undo window.
+      for (const id of deletes.ids()) dispatch({ type: 'event', evt: { type: 'conversation.deleted', id } });
       const active = stateRef.current.activeId;
       if (active) void messageLoader.load(active);
     };
@@ -176,6 +188,7 @@ function useWorkspace() {
           const evt = JSON.parse(ev.data);
           if (evt.type === 'error' && evt.error) toast(evt.error, 'error');
           messageLoader.observe(evt);
+          if (evt.type === 'conversation.updated' && deletes.has(evt.conversation?.id)) return;
           dispatch({ type: 'event', evt });
           emitHostEvent(evt);
           announce(evt);
@@ -261,10 +274,18 @@ function useWorkspace() {
       },
       openConversation,
       patchSettings,
+      /** Resets at once; Undo patches back exactly the values the reset changed. */
       async resetSettings(scope: string | null = null) {
+        const before = stateRef.current.settings as unknown as Record<string, unknown>;
         const res = await attempt(() => api.resetSettings(scope));
-        if (res) dispatch({ type: 'settings', settings: res.settings });
-        return Boolean(res);
+        if (!res) return false;
+        dispatch({ type: 'settings', settings: res.settings });
+        const after = res.settings as unknown as Record<string, unknown>;
+        const changed = Object.fromEntries(Object.entries(before).filter(([k, v]) => JSON.stringify(after[k]) !== JSON.stringify(v)));
+        if (Object.keys(changed).length) {
+          toast(tRef.current.settingsResetUndo, 'info', { label: tRef.current.undo, run: () => void patchSettings(changed as Partial<Settings>) });
+        }
+        return true;
       },
       replaySplash: () => window.dispatchEvent(new Event('nw:splash')),
 
@@ -316,7 +337,21 @@ function useWorkspace() {
       setQuote(id: string, messageId: string | null) {
         setQuotes((q) => ({ ...q, [id]: messageId }));
       },
-      renameConversation: (id: string, name: string) => attempt(() => api.updateConversation(id, { name })),
+      /** Optimistic: the new name shows at once and rolls back if the host refuses it. */
+      async renameConversation(id: string, name: string) {
+        const before = stateRef.current.conversations.find((c) => c.id === id);
+        if (!before) return false;
+        dispatch({ type: 'event', evt: { type: 'conversation.updated', conversation: { ...before, name } } });
+        try {
+          await api.updateConversation(id, { name });
+          return true;
+        } catch (err: any) {
+          const now = stateRef.current.conversations.find((c) => c.id === id);
+          if (now) dispatch({ type: 'event', evt: { type: 'conversation.updated', conversation: { ...now, name: before.name } } });
+          toast(err?.message || String(err), 'error');
+          return false;
+        }
+      },
       togglePin(id: string) {
         setPins((previous) => (previous.includes(id) ? previous.filter((p) => p !== id) : [id, ...previous].slice(0, 100)));
       },
@@ -331,7 +366,40 @@ function useWorkspace() {
           return next;
         });
       },
-      deleteConversation: (id: string) => attempt(() => api.deleteConversation(id)),
+      /**
+       * Undo instead of confirm: the conversation leaves the screen now and is deleted on the host
+       * after the undo window. Undo (or a refused delete) puts it back where it was.
+       */
+      deleteConversation(id: string) {
+        const s = stateRef.current;
+        const conv = s.conversations.find((c) => c.id === id);
+        if (!conv) return;
+        const messages = s.messages[id];
+        const wasOpen = s.activeId === id;
+        dispatch({ type: 'event', evt: { type: 'conversation.deleted', id } });
+        const restore = () => {
+          dispatch({ type: 'event', evt: { type: 'conversation.updated', conversation: conv } });
+          if (messages) dispatch({ type: 'messages', id, messages, touched: new Map() });
+          // Back where it was: reopen it directly (the restored row is not in stateRef until the next render).
+          if (wasOpen) {
+            setNav('chat');
+            void select(id);
+          }
+        };
+        deletes.schedule(id, (err: any) => {
+          restore();
+          toast(err?.message || String(err), 'error');
+        });
+        toast(format(tRef.current.convDeletedUndo, { name: conv.name }), 'info', {
+          label: tRef.current.undo,
+          run: () => deletes.cancel(id) && restore(),
+        });
+      },
+      /** Shows the conversation's first load again after a failure. */
+      retryLoad(id: string) {
+        dispatch({ type: 'messages.retry', id });
+        void messageLoader.load(id);
+      },
 
       /**
        * Sends a message. While the agent is busy, Settings → Chat → follow-up decides:

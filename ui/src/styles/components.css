@@ -1195,3 +1195,48 @@ select.input {
     transform: translateY(calc(var(--rise) * 2)) scale(0.98);
   }
 }
+
+/* v4.3: a toast may carry one Undo action; failures offer a retry where the content would be */
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+}
+.toast-text {
+  padding: 10px 14px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  cursor: pointer;
+}
+.toast.has-action .toast-text {
+  padding-right: 4px;
+}
+.toast-action {
+  flex: none;
+  margin: 4px 4px 4px 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  font: 600 13px/1 var(--font);
+  color: var(--paper);
+  background: color-mix(in srgb, var(--paper) 16%, transparent);
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.toast-action:hover {
+  background: color-mix(in srgb, var(--paper) 26%, transparent);
+}
+.toast-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.feed-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
