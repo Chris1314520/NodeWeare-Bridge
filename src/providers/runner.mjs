@@ -328,7 +328,9 @@ async function runSimulatorTurn({ agent, messages, systemPrompt, onDelta, signal
       ? `[Simulated Coordinator · ${agent.name}] 已收到目标「${lastUser.slice(0, 60)}」。拆解任务并委派给 ${peerMention} 执行检查与验证。`
       : `[Simulated · ${agent.name}] 已收到：${lastUser.slice(0, 120)}`;
   } else {
-    reply = `[Simulated · ${agent.name}] 已在 ${agent.hostName || '本机'} 收到任务：「${lastUser.slice(0, 120)}」。本地测试链路通畅（接入真实 Claude/Codex/API 后此处将输出真实流式结果）。`;
+    reply = /[\u3400-\u9fff]/.test(lastUser)
+      ? `[Simulated · ${agent.name}] 已在 ${agent.hostName || '本机'} 收到任务：「${lastUser.slice(0, 120)}」。本地测试链路通畅（接入真实 Claude/Codex/API 后此处将输出真实流式结果）。`
+      : `[Simulated · ${agent.name}] Got the task on ${agent.hostName || 'this computer'}: "${lastUser.slice(0, 120)}". The local test path works; with a real Claude / Codex / API agent the real streamed answer appears here.`;
   }
 
   for (const part of reply.match(/.{1,12}/gs) || [reply]) {

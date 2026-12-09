@@ -103,7 +103,7 @@ jobs:
                       src = att.get("exportedFileName", "")
                       name = att.get("suggestedHumanReadableName", "")
                       if src.endswith(".png") and os.path.exists(os.path.join(raw, src)):
-                          m = re.match(r"^(\d{2}-[a-z0-9-]+)", name)
+                          m = re.match(r"^((?:en-)?\d{2}[a-z]?-[a-z0-9-]+)", name)
                           dst = (m.group(1) + ".png") if m else src
                           shutil.copy2(os.path.join(raw, src), os.path.join(out, dst))
           PY

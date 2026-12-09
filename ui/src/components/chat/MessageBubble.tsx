@@ -125,7 +125,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           </span>
         </div>
         <span className="me-avatar is-optional-avatar" aria-hidden>
-          {(me || '我').trim().slice(0, 1).toUpperCase()}
+          {(me || t.navMe).trim().slice(0, 1).toUpperCase()}
         </span>
       </div>
     );

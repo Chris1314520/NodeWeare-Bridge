@@ -1,10 +1,14 @@
 /* v4.2 right-hand panels: terminal, files, browser; branch / push / PR bar; edit cards and checkpoints. */
 
 /* Eight possible tabs: let the header scroll sideways instead of squeezing. */
+/* Tabs that do not fit scroll sideways; the right edge fades so a cut-off tab reads as "more", not as a broken glyph. */
 .side-tabs {
+  flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 .side-tabs::-webkit-scrollbar {
   display: none;

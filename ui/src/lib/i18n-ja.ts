@@ -175,6 +175,7 @@ export const ja: BaseDict = {
   noChanges: 'まだ変更はありません。',
   notGit: 'このフォルダは Git リポジトリではないため、変更を一覧できません。',
   filesChanged: 'ファイル',
+  fileChanged: 'ファイル',
   commitPh: 'コミットメッセージ',
   commit: 'コミット',
   committed: 'コミットしました {sha}',

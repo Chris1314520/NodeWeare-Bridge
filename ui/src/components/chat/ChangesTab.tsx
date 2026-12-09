@@ -97,7 +97,7 @@ export function ChangesTab({ conv }: { conv: Conversation }) {
         </span>
         {files && files.length > 0 && (
           <span className="changes-summary mono">
-            {files.length} {t.filesChanged} · <span className="add">+{totals.added}</span> <span className="del">−{totals.removed}</span>
+            {files.length} {files.length === 1 ? t.fileChanged : t.filesChanged} · <span className="add">+{totals.added}</span> <span className="del">−{totals.removed}</span>
           </span>
         )}
         {files && files.length > 0 && (

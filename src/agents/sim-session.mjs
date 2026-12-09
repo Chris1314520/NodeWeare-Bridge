@@ -8,6 +8,9 @@
  *   "额度" / "quota"         -> the plan quota runs out (comes back in ~90 s, so auto-continue can be tried)
  *   "改文件" / "edit file"   -> the only file it ever touches: appends a line to nodeweare-demo.txt
  *                              (an undoable edit, so undo and checkpoints can be tried)
+ *
+ * It answers in the language it was asked in: Chinese when the message has Chinese characters,
+ * English otherwise.
  */
 import { appendFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,6 +45,8 @@ function firstFile(cwd) {
 export async function runSimSession({ agent, messages, cwd, plan = false, signal, onDelta = () => {}, onTool = () => {}, onProgress = () => {}, journal = null }) {
   const last = [...messages].reverse().find((m) => m.role === 'user') || { content: '' };
   const said = String(last.content || '');
+  const en = !/[\u3400-\u9fff]/.test(said);
+  const L = (zh, english) => (en ? english : zh);
   const step = (ms = 220) => sleep(ms, signal);
   const say = async (text) => {
     for (const part of text.match(/.{1,14}/gs) || []) {
@@ -51,9 +56,9 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
   };
 
   const todos = [
-    { id: '1', content: '读懂需求和相关文件', activeForm: '正在读需求和相关文件', status: 'in_progress' },
-    { id: '2', content: plan ? '写出修改方案' : '按需求修改代码', activeForm: plan ? '正在写方案' : '正在修改代码', status: 'pending' },
-    { id: '3', content: plan ? '列出要你决定的事' : '自查并总结', activeForm: plan ? '正在整理待决问题' : '正在自查', status: 'pending' },
+    { id: '1', content: L('读懂需求和相关文件', 'Read the request and related files'), activeForm: L('正在读需求和相关文件', 'Reading the request and related files'), status: 'in_progress' },
+    { id: '2', content: plan ? L('写出修改方案', 'Write the plan') : L('按需求修改代码', 'Make the change'), activeForm: plan ? L('正在写方案', 'Writing the plan') : L('正在修改代码', 'Making the change'), status: 'pending' },
+    { id: '3', content: plan ? L('列出要你决定的事', 'List what you need to decide') : L('自查并总结', 'Check and summarize'), activeForm: plan ? L('正在整理待决问题', 'Listing open questions') : L('正在自查', 'Checking the work'), status: 'pending' },
   ];
   const setTodo = (i, status) => {
     todos[i].status = status;
@@ -73,7 +78,7 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
   await step();
   onTool({ id: 'sim-read', status: 'done', output: `(demo) read ${file}` });
 
-  const sub = { id: 'sim-agent', description: '查找相关文件', agentType: 'Explore', status: 'running', toolUses: 0, lastTool: '', summary: '' };
+  const sub = { id: 'sim-agent', description: L('查找相关文件', 'Find related files'), agentType: 'Explore', status: 'running', toolUses: 0, lastTool: '', summary: '' };
   onProgress({ subagent: { ...sub } });
   for (const tool of ['Glob', 'Grep']) {
     await step(260);
@@ -82,7 +87,7 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
     onProgress({ subagent: { ...sub } });
   }
   sub.status = 'done';
-  sub.summary = '找到 2 个相关文件';
+  sub.summary = L('找到 2 个相关文件', 'Found 2 related files');
   onProgress({ subagent: { ...sub } });
   setTodo(0, 'completed');
   setTodo(1, 'in_progress');
@@ -98,7 +103,7 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
     onTool({ id, name: 'Edit', kind: 'edit', summary: 'nodeweare-demo.txt', status: 'running' });
     const saved = journal ? journal.before(id, target) : false;
     await step(250);
-    appendFileSync(target, `Sim-Coder 演示改动 ${new Date().toLocaleString()}\n`);
+    appendFileSync(target, `${L('Sim-Coder 演示改动', 'Sim-Coder demo edit')} ${new Date().toLocaleString(en ? 'en-US' : undefined)}\n`);
     const undoable = saved && journal.after(id);
     onTool({ id, status: 'done', output: '(demo) appended one line', ...(undoable ? { undoable: true, file: target } : {}) });
   }
@@ -115,11 +120,22 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
 
   const extras = [];
   const atts = last.attachments || [];
-  if (atts.length) extras.push(`收到 ${atts.length} 个附件：${atts.map((a) => a.name).join('、')}。`);
-  if (last.refs?.length) extras.push(`你引用了：${last.refs.map((p) => p.split(/[\\/]/).pop()).join('、')}。`);
-  if (/^\/\S+/.test(said)) extras.push(`收到命令 ${said.split(/\s/)[0]}。`);
+  if (atts.length) extras.push(L(`收到 ${atts.length} 个附件：${atts.map((a) => a.name).join('、')}。`, `Got ${atts.length} attachment(s): ${atts.map((a) => a.name).join(', ')}.`));
+  if (last.refs?.length) extras.push(L(`你引用了：${last.refs.map((p) => p.split(/[\\/]/).pop()).join('、')}。`, `You referenced: ${last.refs.map((p) => p.split(/[\\/]/).pop()).join(', ')}.`));
+  if (/^\/\S+/.test(said)) extras.push(L(`收到命令 ${said.split(/\s/)[0]}。`, `Got command ${said.split(/\s/)[0]}.`));
 
-  const reply = plan
+  const reply = plan && en
+    ? [
+        `**Plan (demo)** · ${agent.name}`,
+        '',
+        '1. Read `' + file + '` first to see how it is built today.',
+        '2. Split the change in two: data first, then the interface.',
+        '3. Run the tests after each step.',
+        '',
+        'For you to decide: put the change on its own branch, or edit this folder directly?',
+        ...(extras.length ? ['', ...extras] : []),
+      ].join('\n')
+    : plan
     ? [
         `**方案（演示）** · ${agent.name}`,
         '',
@@ -130,6 +146,8 @@ export async function runSimSession({ agent, messages, cwd, plan = false, signal
         '要你决定：改动放在独立分支，还是直接改当前文件夹？',
         ...(extras.length ? ['', ...extras] : []),
       ].join('\n')
+    : en
+    ? [`[Simulated · ${agent.name}] Demo task done${/改文件|edit file/i.test(said) ? ': added one line to nodeweare-demo.txt (you can undo it).' : ' (no files were really changed).'}`, ...extras].join('\n\n')
     : [`[Simulated · ${agent.name}] 演示任务做完了${/改文件|edit file/i.test(said) ? '（在 nodeweare-demo.txt 里加了一行，可以撤销）' : '（没有真的改文件）'}。`, ...extras].join('\n\n');
   await say(reply);
   return { text: reply, sessionId: null, usage: null };
