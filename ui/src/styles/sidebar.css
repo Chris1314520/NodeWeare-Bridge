@@ -784,3 +784,22 @@
 .palette-row.is-danger .palette-icon {
   color: var(--redline-ink);
 }
+
+/* ---------- Desktop window without a title bar: keep the window buttons' corners free ---------- */
+[data-wco] .sb-head {
+  padding-left: calc(14px + var(--wco-left));
+}
+[data-wco] .main-expand {
+  left: calc(12px + var(--wco-left));
+}
+[data-wco] .app.is-collapsed .chat-head {
+  padding-left: calc(14px + var(--wco-left));
+}
+/* The conversation header reaches the right edge only while no side panel is open. */
+[data-wco] .chat:not(:has(.side-panel)) .chat-head,
+[data-wco] .side-head {
+  padding-right: calc(12px + var(--wco-right));
+}
+[data-wco] .settings-back {
+  margin-left: var(--wco-left);
+}

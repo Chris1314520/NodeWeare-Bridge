@@ -5,7 +5,7 @@
  * profile card in one-to-one conversations; the member list in groups.
  */
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { PanelRightClose } from 'lucide-react';
 import { format } from '../../lib/i18n';
 import { selectAgents, useStore } from '../../state/store';
 import { formatTime } from '../../state/settings';
@@ -128,7 +128,7 @@ export function SidePanel({ conv, tab, onTab, onClose }: { conv: Conversation; t
           ))}
         </div>
         <IconButton label={t.closePanel} onClick={onClose}>
-          <X size={15} strokeWidth={1.75} />
+          <PanelRightClose size={16} strokeWidth={1.75} />
         </IconButton>
       </header>
       <div className="side-body" key={current}>

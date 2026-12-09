@@ -74,23 +74,73 @@ a {
   opacity: 1;
 }
 
-/* Paper-toned scrollbars instead of browser chrome */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
+/*
+ * Mac-style scrollbars: nothing shows while reading. A thin thumb appears while the area scrolls
+ * (scroll-activity.ts adds .is-scrolling) or when the pointer is on the bar; no track, no arrows.
+ * Only the ::-webkit-scrollbar styles: the standard scrollbar-width / scrollbar-color would switch
+ * Chromium back to the system scrollbar, arrows included.
+ */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
+  background: transparent;
 }
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 999px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-corner {
+  display: none;
+  background: transparent;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  background-clip: padding-box;
+}
+.is-scrolling::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--line-strong);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--ink-3);
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+/*
+ * Desktop window without a title bar (window-chrome.ts). The top strip drags the window; every
+ * control cuts itself out of it. The window buttons' corner is kept free (--wco-left / --wco-right).
+ */
+:root {
+  --wco-left: 0px;
+  --wco-right: 0px;
+  --wco-height: 0px;
+}
+.window-drag {
+  display: none;
+}
+[data-wco] .window-drag {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--wco-height);
+  z-index: 0;
+  pointer-events: none;
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+[data-wco] :is(button, a, input, textarea, select, summary, label, iframe, [role='button'], [role='menuitem'], [role='option'], [role='tab'], [role='switch'], [tabindex], [contenteditable='true'], .menu, .palette, .dialog, .toast, .xterm) {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
 }
 
 .mono {

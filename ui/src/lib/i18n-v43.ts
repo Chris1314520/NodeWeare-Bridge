@@ -25,6 +25,10 @@ export const V43 = {
   cmdStop: ['停下 Agent', 'Stop the agent', 'Agent を停止'],
   cmdPanel: ['打开「{name}」面板', 'Open the {name} panel', '「{name}」パネルを開く'],
 
+  // ---------- Network switch (was in the desktop menu bar) ----------
+  lanOnHint: ['同一个 Wi-Fi 下的手机现在能连上这台电脑。', 'Phones on the same Wi-Fi can reach this computer now.', '同じ Wi-Fi のスマホからこのPCに接続できます。'],
+  lanDisable: ['改回只有这台电脑能连', 'Back to this computer only', 'このPCのみに戻す'],
+
   // ---------- Shortcuts ----------
   scFind: ['在对话里搜索', 'Search in this conversation', 'この会話を検索'],
   scUndo: ['撤销刚才的删除 / 重置', 'Undo the last delete / reset', '直前の削除・リセットを元に戻す'],

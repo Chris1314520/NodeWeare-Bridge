@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('nodeweare', {
   setLan: (on) => ipcRenderer.invoke('nodeweare:set-lan', on === true),
   /** { lan: boolean } — is the pairing relay reachable from the LAN right now? */
   network: () => ipcRenderer.invoke('nodeweare:network'),
+  /** Tells the window which theme the page shows, so the window buttons match it. */
+  setTheme: (dark) => ipcRenderer.send('nodeweare:theme', dark === true),
 });

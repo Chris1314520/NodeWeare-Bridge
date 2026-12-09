@@ -91,6 +91,7 @@ export function App() {
 
   return (
     <ShellContext.Provider value={shell}>
+      <div className="window-drag" aria-hidden />
       {nav === 'settings' ? (
         <div className="app is-settings">
           <div className="page" key="settings">

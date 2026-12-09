@@ -14,6 +14,7 @@ import { initialState, reducer, type State } from './reducer';
 import { createMessageLoader } from './message-loader';
 import { createDeferredDeletes, UNDO_MS } from './deferred-deletes';
 import { applyDocumentSettings, cacheSettings, resolveLang } from './settings';
+import { syncWindowChrome } from '../lib/window-chrome';
 import { notify, windowIsBackground } from './notify';
 import { AvatarContext, avatarMap } from './avatars';
 import type { SendExtras } from '../lib/api';
@@ -460,7 +461,10 @@ function useWorkspace() {
   useEffect(() => {
     cacheSettings(settings);
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => applyDocumentSettings(settings, media.matches);
+    const apply = () => {
+      applyDocumentSettings(settings, media.matches);
+      syncWindowChrome(document.documentElement.dataset.theme === 'dark');
+    };
     apply();
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);

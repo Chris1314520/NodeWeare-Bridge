@@ -25,7 +25,7 @@ npm run start:lan      # desktop app with trusted-LAN relay
 npm run package:win    # portable Windows x64 bundle under dist/desktop/
 ```
 
-Use the desktop's **连接 / Connection** menu to switch between loopback-only and trusted LAN and restart after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The web phone client has been removed; `/m/` only shows a hint to open the native iOS app. The pairing link format is unchanged.
+Switch between loopback-only and trusted LAN under **Devices & phone** in the desktop app (on macOS also in the **连接 / Connection** menu); it restarts after confirmation. The desktop renderer runs internally on loopback. The headless developer service is still available via `npm run host` or `npm run host:lan`. The web phone client has been removed; `/m/` only shows a hint to open the native iOS app. The pairing link format is unchanged.
 
 ### Coding tasks
 

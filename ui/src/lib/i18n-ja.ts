@@ -112,7 +112,7 @@ export const ja: BaseDict = {
   resetPairingHint: '新しい鍵に交換します。ペアリング済みのスマホとPCはすべて切断され、再スキャンが必要です。',
   resetConfirm: 'リセットする',
   pairingResetDone: '新しい鍵に交換しました。古いリンクはすべて無効です',
-  lanHint: '現在このPCのみで利用できます。スマホから接続するには、メニューで信頼できる LAN モードに切り替えて再起動してください。',
+  lanHint: '現在このPCのみで利用できます。スマホから接続するには、NodeWeare デスクトップ版の「デバイスとスマホ」で LAN 接続をオンにしてください。',
   rescan: '再検出',
   shareToRemote: 'リモートで使用を許可',
   openLogin: 'ターミナルでログイン',

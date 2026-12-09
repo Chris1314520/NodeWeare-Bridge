@@ -1,6 +1,9 @@
 /**
- * Minimal Electron Desktop Shell for NodeWeare v2.0.
- * Spawns the local NodeWeare Host Server automatically and loads the clean ToDesk-style UI.
+ * Minimal Electron desktop shell for NodeWeare.
+ * Spawns the local NodeWeare host and loads the UI in one seamless window: no native title bar or
+ * menu bar (Mac-app style). On Windows / Linux the system window buttons float, transparent, over
+ * the top-right corner; on macOS the traffic lights sit inset at the top-left. The page reserves
+ * that corner itself (Window Controls Overlay geometry) and makes its top strip draggable.
  */
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerSaveBlocker, shell, session } = require('electron');
 const path = require('node:path');
@@ -11,6 +14,10 @@ const { pathToFileURL } = require('node:url');
 let mainWindow = null;
 let hostInstance = null;
 let closing = false;
+const isMac = process.platform === 'darwin';
+// Same height as the sidebar head and the conversation header, so the window buttons line up with them.
+const TITLE_BAR_HEIGHT = 52;
+const symbolColorFor = (dark) => (dark ? '#9A9AA1' : '#6F6F79');
 // "Let the phone connect" is remembered (network.json in the data dir), so it survives a normal restart.
 function networkFile() {
   const base = process.env.NWB_DATA_DIR ? path.resolve(process.env.NWB_DATA_DIR) : path.join(os.homedir(), '.nodeweare-bridge');
@@ -67,7 +74,16 @@ async function changeNetworkMode(nextLan) {
   app.quit();
 }
 
+/**
+ * macOS keeps its menu (in the system menu bar, where Mac apps have it; also what makes the edit
+ * shortcuts work there). Windows / Linux get no menu bar at all: copy / paste / undo work natively,
+ * and the network switch lives in the app (Devices).
+ */
 function installMenu() {
+  if (!isMac) {
+    Menu.setApplicationMenu(null);
+    return;
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'NodeWeare', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: '连接', submenu: [
@@ -106,7 +122,10 @@ async function createWindow() {
     minHeight: 620,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A0A0A' : '#FCFCFC',
     title: testMode ? 'NodeWeare · 测试窗口（独立数据，不影响正式版）' : 'NodeWeare',
-    autoHideMenuBar: false,
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    titleBarOverlay: isMac
+      ? true
+      : { color: '#00000000', symbolColor: symbolColorFor(nativeTheme.shouldUseDarkColors), height: TITLE_BAR_HEIGHT },
     show: false,
     webPreferences: {
       contextIsolation: true,
@@ -163,6 +182,12 @@ async function createWindow() {
   ipcMain.handle('nodeweare:network', async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return null;
     return { lan: lanMode };
+  });
+  // The page's theme (System / Light / Dark) decides the window buttons' symbol colour.
+  ipcMain.removeAllListeners('nodeweare:theme');
+  ipcMain.on('nodeweare:theme', (event, dark) => {
+    if (isMac || !mainWindow || event.sender !== mainWindow.webContents) return;
+    mainWindow.setTitleBarOverlay({ color: '#00000000', symbolColor: symbolColorFor(dark === true), height: TITLE_BAR_HEIGHT });
   });
   // Settings -> About: open the data folder in Explorer. Only the data dir, nothing the page names.
   ipcMain.removeHandler('nodeweare:open-data-dir');

@@ -1,6 +1,6 @@
 /** Pairing QR + link for the phone / other PCs. Hidden until asked for, because the link is the room key. */
 import React, { useState } from 'react';
-import { Copy, QrCode, Smartphone } from 'lucide-react';
+import { Copy, Monitor, QrCode, Smartphone } from 'lucide-react';
 import { nativeSetLan, useStore } from '../state/store';
 import { Button } from './primitives';
 
@@ -43,6 +43,16 @@ export function PairingCode({ compact = false }: { compact?: boolean }) {
           </Button>
         )}
       </div>
+      {/* The switch back lives here too: the desktop window has no menu bar any more. */}
+      {!device.tunnel && !device.publicOrigin.includes('127.0.0.1') && nativeSetLan() && !compact && (
+        <>
+          <p className="hint">{t.lanOnHint}</p>
+          <Button size="sm" variant="ghost" onClick={() => nativeSetLan()?.(false)}>
+            <Monitor size={14} strokeWidth={1.9} />
+            {t.lanDisable}
+          </Button>
+        </>
+      )}
       {!device.tunnel && device.publicOrigin.includes('127.0.0.1') && (
         <>
           <p className="hint">{nativeSetLan() ? t.lanHintButton : t.lanHint}</p>
