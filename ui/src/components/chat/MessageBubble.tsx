@@ -8,11 +8,10 @@
  */
 import React from 'react';
 import { Hourglass, Quote } from 'lucide-react';
-import { format } from '../../lib/i18n';
+import { format, type Dict, type Lang } from '../../lib/i18n';
 import { Markdown } from '../../lib/markdown';
-import { useStore } from '../../state/store';
 import { formatTime } from '../../state/settings';
-import type { ChatMessage, ConversationMember } from '../../types';
+import type { ChatMessage, ConversationMember, Settings } from '../../types';
 import { AgentMark } from '../primitives';
 import { ToolCapsule } from './ToolCapsule';
 import { CheckpointAction, EditCards } from './message/EditActions';
@@ -20,8 +19,7 @@ import { MessageAttachments, MessageRefs } from './message/MessageAttachments';
 import { PlanActions } from './message/PlanActions';
 import { CompactNotices, SubagentList, TodoCard } from './message/TurnProgress';
 
-function StatusTag({ msg }: { msg: ChatMessage }) {
-  const { t } = useStore();
+function StatusTag({ msg, t }: { msg: ChatMessage; t: Dict }) {
   const map: Partial<Record<ChatMessage['status'], [string, string]>> = {
     awaiting_approval: [t.awaiting, 'tag-redline'],
     blocked: [t.blocked, 'tag-redline'],
@@ -35,8 +33,7 @@ function StatusTag({ msg }: { msg: ChatMessage }) {
 }
 
 /** The message a human reply quotes, shown inside the bubble. */
-function QuotedRef({ quoted }: { quoted: ChatMessage | null | undefined }) {
-  const { t } = useStore();
+function QuotedRef({ quoted, t }: { quoted: ChatMessage | null | undefined; t: Dict }) {
   return (
     <span className="quote-ref">
       {quoted ? (
@@ -51,20 +48,20 @@ function QuotedRef({ quoted }: { quoted: ChatMessage | null | undefined }) {
   );
 }
 
-function QuoteButton({ msg }: { msg: ChatMessage }) {
-  const { t, actions } = useStore();
+type QuoteAction = (conversationId: string, messageId: string) => void;
+
+function QuoteButton({ msg, label, onQuote }: { msg: ChatMessage; label: string; onQuote: QuoteAction }) {
   if (msg.status === 'streaming' || msg.status === 'awaiting_approval' || !msg.content) return null;
   return (
-    <button type="button" className="line-action" aria-label={t.quote} title={t.quote} onClick={() => actions.setQuote(msg.conversationId, msg.id)}>
+    <button type="button" className="line-action" aria-label={label} title={label} onClick={() => onQuote(msg.conversationId, msg.id)}>
       <Quote size={12} strokeWidth={2} />
     </button>
   );
 }
 
-function Typing() {
-  const { t } = useStore();
+function Typing({ label }: { label: string }) {
   return (
-    <div className="thinking" aria-label={t.working}>
+    <div className="thinking" aria-label={label}>
       <span />
       <span />
       <span />
@@ -72,23 +69,33 @@ function Typing() {
   );
 }
 
+// Keep the memoized row independent of unrelated workspace updates.
 export const MessageBubble = React.memo(function MessageBubble({
   msg,
   member,
   me,
+  t,
+  lang,
+  timeFormat,
+  hideUntilDone,
+  onQuote,
   quoted,
   latest = false,
 }: {
   msg: ChatMessage;
   member?: ConversationMember;
   me: string;
+  t: Dict;
+  lang: Lang;
+  timeFormat: Settings['chat.timeFormat'];
+  hideUntilDone: boolean;
+  onQuote: QuoteAction;
   /** For human replies: the message being quoted (null = no longer loaded / deleted). */
   quoted?: ChatMessage | null;
   /** The newest message of the conversation (plan approval only shows there). */
   latest?: boolean;
 }) {
-  const { t, lang, settings } = useStore();
-  const time = formatTime(msg.createdAt, settings['chat.timeFormat'], lang);
+  const time = formatTime(msg.createdAt, timeFormat, lang);
 
   if (msg.senderType === 'system') {
     return (
@@ -105,7 +112,7 @@ export const MessageBubble = React.memo(function MessageBubble({
         <div className="line-col">
           {meta.attachments?.length ? <MessageAttachments items={meta.attachments} /> : null}
           <div className="bubble bubble-human">
-            {msg.replyToId && <QuotedRef quoted={quoted} />}
+            {msg.replyToId && <QuotedRef quoted={quoted} t={t} />}
             {msg.content}
           </div>
           {meta.refs?.length ? <MessageRefs refs={meta.refs} /> : null}
@@ -113,7 +120,7 @@ export const MessageBubble = React.memo(function MessageBubble({
             {meta.plan && <span className="tag tag-plan">{t.planSentTag}</span>}
             {meta.command && <span className="tag tag-muted">{format(t.commandTag, { name: meta.command })}</span>}
             {meta.auto && <span className="tag tag-muted">{t.autoSentTag}</span>}
-            <QuoteButton msg={msg} />
+            <QuoteButton msg={msg} label={t.quote} onQuote={onQuote} />
             <span className="line-time">{time}</span>
           </span>
         </div>
@@ -136,7 +143,6 @@ export const MessageBubble = React.memo(function MessageBubble({
   }
 
   const streaming = msg.status === 'streaming';
-  const hideUntilDone = streaming && !settings['chat.streaming'];
   const tools = msg.meta?.tools || [];
   const todos = msg.meta?.todos || [];
   const subagents = msg.meta?.subagents || [];
@@ -154,9 +160,9 @@ export const MessageBubble = React.memo(function MessageBubble({
           ) : msg.hopCount > 0 ? (
             <span className="tag tag-muted">{format(t.hop, { n: msg.hopCount })}</span>
           ) : null}
-          <StatusTag msg={msg} />
+          <StatusTag msg={msg} t={t} />
           <span className="line-time">{time}</span>
-          <QuoteButton msg={msg} />
+          <QuoteButton msg={msg} label={t.quote} onQuote={onQuote} />
         </div>
         {todos.length > 0 && <TodoCard todos={todos} live={streaming} />}
         {subagents.length > 0 && <SubagentList runs={subagents} />}
@@ -169,7 +175,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           </div>
         ) : streaming ? (
           <div className="bubble bubble-agent is-typing">
-            <Typing />
+            <Typing label={t.working} />
           </div>
         ) : null}
         {quotaStop && (
@@ -179,7 +185,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           </div>
         )}
         {tools.length > 0 && <EditCards msg={msg} />}
-        <CheckpointAction msg={msg} />
+        {msg.meta?.checkpoint && <CheckpointAction msg={msg} />}
         {isPlan && latest && <PlanActions conversationId={msg.conversationId} />}
       </div>
     </div>

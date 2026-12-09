@@ -11,6 +11,7 @@ import { api } from '../lib/api';
 import { dictionaries, format, type Dict, type Lang } from '../lib/i18n';
 import type { AgentInfo, Conversation, Effort, GroupMode, GroupPatch, PermissionMode, PersonaInput, Settings } from '../types';
 import { initialState, reducer, type State } from './reducer';
+import { createMessageLoader } from './message-loader';
 import { applyDocumentSettings, cacheSettings, resolveLang } from './settings';
 import { notify, windowIsBackground } from './notify';
 import { AvatarContext, avatarMap } from './avatars';
@@ -110,14 +111,13 @@ function useWorkspace() {
     }
   }
 
-  async function loadMessages(id: string) {
-    const res = await api.messages(id).catch(() => null);
-    if (res) dispatch({ type: 'messages', id, messages: res.messages });
-  }
+  const messageLoader = useMemo(() => createMessageLoader(api.messages, (id, messages, touched) => {
+    dispatch({ type: 'messages', id, messages, touched });
+  }), []);
 
   const select = async (id: string | null) => {
     dispatch({ type: 'select', id });
-    if (id) await loadMessages(id);
+    if (id) await messageLoader.load(id);
   };
 
   /** Desktop notifications for finished turns and new approvals (only when the window is in the background). */
@@ -157,7 +157,7 @@ function useWorkspace() {
       if (!data || disposed) return;
       dispatch({ type: 'bootstrap', data });
       const active = stateRef.current.activeId;
-      if (active) loadMessages(active);
+      if (active) void messageLoader.load(active);
     };
 
     const open = () => {
@@ -175,6 +175,7 @@ function useWorkspace() {
         try {
           const evt = JSON.parse(ev.data);
           if (evt.type === 'error' && evt.error) toast(evt.error, 'error');
+          messageLoader.observe(evt);
           dispatch({ type: 'event', evt });
           emitHostEvent(evt);
           announce(evt);
@@ -192,6 +193,7 @@ function useWorkspace() {
     return () => {
       disposed = true;
       es?.close();
+      messageLoader.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

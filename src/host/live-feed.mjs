@@ -121,13 +121,10 @@ export function createLiveFeed({ chatStore, groupRouter, enabled, send, now = Da
   const out = (payload) => Promise.resolve(send(payload)).catch(() => {});
 
   function listPayload() {
-    const busy = new Set(groupRouter.listBusy());
-    const rows = chatStore
-      .listConversations()
-      .map((c) => compactConversation(c, busy.has(c.id)))
-      .sort((a, b) => Number(b.busy) - Number(a.busy) || b.updatedAt - a.updatedAt)
-      .slice(0, MAX_CONVERSATIONS);
-    return rows;
+    const busyIds = groupRouter.listBusy();
+    const busy = new Set(busyIds);
+    return chatStore.listLiveConversations(busyIds, MAX_CONVERSATIONS)
+      .map((c) => compactConversation(c, busy.has(c.id)));
   }
 
   async function sendList(requestId = null) {

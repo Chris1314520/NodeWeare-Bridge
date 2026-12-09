@@ -35,7 +35,8 @@ function ensureInstalled() {
 
 function selfCheck() {
   say('① 自动检查：运行全部测试...');
-  const files = readdirSync(join(root, 'tests')).filter((f) => f.endsWith('.test.mjs')).map((f) => join('tests', f));
+  const files = ['tests', join('ui', 'tests')].flatMap((dir) =>
+    readdirSync(join(root, dir)).filter((f) => f.endsWith('.test.mjs')).map((f) => join(dir, f)));
   const res = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...files], { cwd: root, encoding: 'utf8' });
   const out = `${res.stdout}\n${res.stderr}`;
   const pass = Number(out.match(/^# pass (\d+)/m)?.[1] || 0);

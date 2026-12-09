@@ -112,6 +112,17 @@ export function buildRoutes(host) {
       async ({ params, url }) => ok({ messages: host.chatStore.listMessages(params[0], Number(url.searchParams.get('limit')) || 200) }),
     ],
     [
+      'GET',
+      /^\/api\/conversations\/([^/]+)\/history$/,
+      async ({ params, url }) => {
+        let page;
+        try { page = host.chatStore.historyPage(params[0], url.searchParams.get('before'), url.searchParams.get('q') || ''); }
+        catch (e) { if (e instanceof RangeError) throw new HttpError(400, e.message); throw e; }
+        if (!page) throw new HttpError(404, 'Conversation not found.');
+        return ok(page);
+      },
+    ],
+    [
       'POST',
       /^\/api\/conversations\/([^/]+)\/messages$/,
       async ({ params, body }) => {

@@ -43,7 +43,7 @@ In Settings → Local agents, turning on sharing for Claude Code or Codex asks f
 ### Workspace features
 
 - Sidebar with pinned items, project tree, group chats and *This computer*; Ctrl+K search, Ctrl+B to hide the sidebar, Ctrl+, for settings.
-- Conversations support pinning, renaming, Markdown export and per-conversation drafts.
+- Conversations support pinning, renaming and per-conversation drafts; search, copy and Markdown export cover the entire history, not just the loaded tail.
 - The iOS client supports saved computers, verified sync status, the live view of every conversation (busy ones first), stop, and host activity. Live view can be switched off in Settings → Devices & security.
 - The desktop pairing panel displays the connection scope and can switch the relay to trusted LAN so a phone can reach it. Pairing links contain the shared room key; do not publish them.
 

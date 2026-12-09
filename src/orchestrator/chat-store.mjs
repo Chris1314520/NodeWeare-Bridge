@@ -141,6 +141,32 @@ export class ChatStore {
     return rows.map((r) => this._decodeConv(r));
   }
 
+  /** Rank on narrow keys first; only the rows the paired phone can show need previews or JSON decoding. */
+  listLiveConversations(busyIds, limit) {
+    // For short histories the old, single table scan is cheaper than building a ranking table.
+    this._hasOverflowStmt ??= this.db.prepare('SELECT 1 FROM conversations LIMIT 1 OFFSET ?');
+    if (!this._hasOverflowStmt.get(limit)) {
+      // Keep this read bounded too: another process can insert between the two statements.
+      this._shortLiveStmt ??= this.db.prepare(`SELECT *, ${PREVIEW_COLUMN} FROM conversations ORDER BY rowid LIMIT ?`);
+      const rows = this._shortLiveStmt.all(limit + 1);
+      if (rows.length <= limit) {
+        const busy = new Set(busyIds);
+        return rows.sort((a, b) => Number(busy.has(b.id)) - Number(busy.has(a.id)) || b.updated_at - a.updated_at)
+          .map((r) => this._decodeConv(r));
+      }
+    }
+    this._liveListStmt ??= this.db.prepare(`
+      WITH chosen AS MATERIALIZED (
+        SELECT rowid AS seq, id IN (SELECT value FROM json_each(?)) AS busy
+        FROM conversations ORDER BY busy DESC, updated_at DESC, seq ASC LIMIT ?
+      )
+      SELECT conversations.*, ${PREVIEW_COLUMN}
+      FROM chosen JOIN conversations ON conversations.rowid = chosen.seq
+      ORDER BY chosen.busy DESC, conversations.updated_at DESC, chosen.seq ASC
+    `);
+    return this._liveListStmt.all(JSON.stringify(busyIds), limit).map((r) => this._decodeConv(r));
+  }
+
   getConversation(id) {
     const row = this.db.prepare(`SELECT *, ${PREVIEW_COLUMN} FROM conversations WHERE id = ?`).get(id);
     return this._decodeConv(row);
@@ -378,6 +404,37 @@ export class ChatStore {
       )
       .all(conversationId, safeLimit);
     return rows.map((r) => this._decodeMsg(r));
+  }
+
+  // Archive walks are opt-in; the recent-tail API and its hard cap stay unchanged.
+  // A rowid ceiling excludes ordinary later inserts even if the clock moves back. This is
+  // not a transaction across edits, VACUUM, or rowid reuse following deletion.
+  historyPage(id, before = null, query = '') {
+    if (!this.db.prepare('SELECT 1 FROM conversations WHERE id = ?').get(id)) return null;
+    let ceiling, at, seq;
+    if (before === null) {
+      ceiling = this.db.prepare('SELECT COALESCE(MAX(rowid), 0) AS n FROM messages').get().n;
+    } else {
+      let cursor;
+      try { cursor = JSON.parse(Buffer.from(before, 'base64url').toString('utf8')); } catch {}
+      if (!Array.isArray(cursor) || cursor.length !== 4 || cursor[0] !== id ||
+          !cursor.slice(1).every(Number.isSafeInteger) || cursor[3] < 1 || cursor[3] > cursor[1]) {
+        throw new RangeError('Invalid conversation history cursor.');
+      }
+      [, ceiling, at, seq] = cursor;
+    }
+    const size = 100;
+    const rows = this.db.prepare(`SELECT rowid AS seq, * FROM messages WHERE conversation_id = ? AND rowid <= ?
+        ${before === null ? '' : 'AND (created_at, rowid) < (?, ?)'}
+        ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(id, ceiling, ...(before === null ? [] : [at, seq]), size + 1);
+    const more = rows.length > size;
+    if (more) rows.pop();
+    const oldest = rows.at(-1);
+    const nextBefore = more ? Buffer.from(JSON.stringify([id, ceiling, oldest.created_at, oldest.seq])).toString('base64url') : null;
+    const needle = query.trim().toLowerCase();
+    // Search at the host, scanning at most one page per request. Never transfer nonmatches.
+    const matches = needle ? rows.filter((r) => `${r.sender_name} ${r.content}`.toLowerCase().includes(needle)) : rows;
+    return { messages: matches.reverse().map((row) => this._decodeMsg(row)), nextBefore };
   }
 
   upsertRemotePeer({ peerDeviceId, hostName, relayWsUrl, roomId, keyB64, agents = [] }) {

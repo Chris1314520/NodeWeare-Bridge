@@ -46,6 +46,7 @@ const messages = [
 let busy = true;
 const chatStore = {
   listConversations: () => [{ ...conversation }],
+  listLiveConversations: () => [{ ...conversation }],
   getConversation: (id) => (id === conversation.id ? { ...conversation } : null),
   listMessages: (id) => (id === conversation.id ? messages : []),
   getMessage: (id) => messages.find((m) => m.id === id) || null,

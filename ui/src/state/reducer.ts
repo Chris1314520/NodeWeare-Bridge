@@ -4,6 +4,7 @@
  */
 import type { AccountInfo, AgentInfo, AppInfo, ApprovalItem, Bootstrap, ChatMessage, Conversation, DeviceInfo, RemotePeerInfo, Settings, TurnsStatus } from '../types';
 import { cachedSettings } from './settings';
+import type { MessageTouches } from './message-loader';
 
 export interface Toast {
   id: number;
@@ -60,7 +61,7 @@ export type Action =
   | { type: 'bootstrap'; data: Bootstrap }
   | { type: 'online'; online: boolean }
   | { type: 'select'; id: string | null }
-  | { type: 'messages'; id: string; messages: ChatMessage[] }
+  | { type: 'messages'; id: string; messages: ChatMessage[]; touched: MessageTouches }
   | { type: 'toast'; toast: Toast }
   | { type: 'toast.dismiss'; id: number }
   | { type: 'approval.settled'; id: string }
@@ -212,8 +213,19 @@ export function reducer(state: State, action: Action): State {
       const normalized = action.messages.map((m) => {
         fetchedIds.add(m.id);
         const cur = existingById.get(m.id);
-        if (cur && m.status === 'streaming' && cur.status === 'streaming' && cur.content.length > m.content.length) {
-          return cur;
+        if (cur) {
+          const touch = action.touched.get(m.id);
+          // An in-flight GET cannot replace a just-observed row with an active placeholder. A
+          // host terminal, however, can be newer than an active SSE frame (not all frames persist).
+          if (touch && (m.status === 'streaming' || m.status === 'awaiting_approval')) return cur;
+          // For conflicting terminal rows, keep the full event observed since this GET began.
+          // A later reload with no such conflict can edit or reopen the same ID.
+          if (touch === 'row' && cur.status !== 'streaming' && cur.status !== 'awaiting_approval') return cur;
+          // The host doesn't persist every text delta. Keep a longer live prefix without discarding
+          // newly fetched metadata; a genuinely different snapshot is not an append-only prefix.
+          if (m.status === 'streaming' && cur.status === 'streaming' && cur.content.length > m.content.length && cur.content.startsWith(m.content)) {
+            return { ...m, content: cur.content };
+          }
         }
         return m;
       });

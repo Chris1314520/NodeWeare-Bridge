@@ -114,7 +114,10 @@ function fakeHost() {
     messages,
     stops,
     chatStore: {
-      listConversations: () => [conv, { id: 'conv-2', name: 'Old', kind: 'dm', members: [], updatedAt: 9 }],
+      listLiveConversations: () => {
+        const older = { id: 'conv-2', name: 'Old', kind: 'dm', members: [], updatedAt: 9 };
+        return busy ? [conv, older] : [older, conv];
+      },
       getConversation: (id) => (id === conv.id ? conv : null),
       listMessages: () => messages,
       getMessage: (id) => messages.find((m) => m.id === id) || null,

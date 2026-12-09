@@ -3,20 +3,25 @@
  * left, one button per right-hand panel on the right), the feed, approvals raised here, the composer,
  * and the right panel (process / changes / profile / members).
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { ArrowDown, ChevronDown, Copy, Download, FolderTree, GitCompare, Globe, ListChecks, ListTree, PanelLeftOpen, Pencil, Pin, RotateCcw, Search, SquareTerminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { api } from '../../lib/api';
+import { historyText } from '../../lib/history';
+import { HistoryResults } from './HistoryResults';
 import { providerLabel } from '../../lib/agents';
 import { folderName, projectPathOf } from '../../lib/projects';
 import { useStore } from '../../state/store';
 import { useShell } from '../../shell/shell-context';
-import type { Conversation } from '../../types';
+import type { ChatMessage, Conversation } from '../../types';
 import { AgentMark, Button, IconButton } from '../primitives';
 import { MoreMenu } from '../MoreMenu';
 import { RedlineTray } from '../RedlineTray';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
 import { SidePanel, panelLabels as labelsFor, panelTabs, type PanelTab } from './SidePanel';
+
+const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 
 const PANEL_ICONS: Record<PanelTab, LucideIcon> = {
   todos: ListChecks,
@@ -30,12 +35,12 @@ const PANEL_ICONS: Record<PanelTab, LucideIcon> = {
 };
 
 export function ChatView({ conv }: { conv: Conversation }) {
-  const { state, t, actions, pins, settings } = useStore();
+  const { state, t, lang, actions, pins, settings } = useStore();
   const { sidebarOpen, toggleSidebar } = useShell();
   const messages = state.messages[conv.id];
   const feedRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const members = new Map(conv.members.map((m) => [m.ref, m]));
+  const members = useMemo(() => new Map(conv.members.map((m) => [m.ref, m])), [conv.members]);
   const last = messages?.[messages.length - 1];
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -44,10 +49,15 @@ export function ChatView({ conv }: { conv: Conversation }) {
   const [following, setFollowing] = useState(true);
   const ws = conv.workspace;
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>({ open: false, tab: ws ? 'changes' : 'process' });
-  const byId = new Map((messages || []).map((m) => [m.id, m]));
+  const byId = useMemo(() => new Map((messages ?? EMPTY_MESSAGES).map((m) => [m.id, m])), [messages]);
   const busy = Boolean(state.busy[conv.id]);
-  const term = query.trim().toLocaleLowerCase();
-  const visible = (messages || []).filter((m) => !term || `${m.senderName} ${m.content}`.toLocaleLowerCase().includes(term));
+  const term = searchOpen ? query.trim().toLowerCase() : '';
+  const transfer = useRef<AbortController | null>(null);
+  const [transferring, setTransferring] = useState(false);
+  useLayoutEffect(() => {
+    setTransferring(false);
+    return () => { transfer.current?.abort(); transfer.current = null; };
+  }, [conv.id]);
   const me = state.account?.name || '';
 
   // Settings → Diffs → open changes when a task finishes.
@@ -68,8 +78,8 @@ export function ChatView({ conv }: { conv: Conversation }) {
   // Follow the stream only while the reader is already at the bottom.
   useLayoutEffect(() => {
     const el = feedRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages?.length, last?.content.length, last?.meta?.tools?.length, last?.meta?.todos, last?.meta?.subagents, conv.id]);
+    if (el && !term && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages?.length, last?.content.length, last?.meta?.tools?.length, last?.meta?.todos, last?.meta?.subagents, conv.id, term]);
 
   const onScroll = () => {
     const el = feedRef.current;
@@ -78,22 +88,31 @@ export function ChatView({ conv }: { conv: Conversation }) {
     setFollowing(stick.current);
   };
 
-  const copy = async () => {
+  const transferHistory = async (mode: 'copy' | 'export') => {
+    if (transfer.current) return;
+    const ctrl = new AbortController();
+    transfer.current = ctrl;
+    setTransferring(true);
     try {
-      await navigator.clipboard.writeText((messages || []).map((m) => `${m.senderName}:\n${m.content}`).join('\n\n'));
-      actions.toast(t.copied);
+      const content = await historyText((before, signal) => api.history(conv.id, before, '', signal), ctrl.signal, mode, conv.name);
+      ctrl.signal.throwIfAborted();
+      if (mode === 'copy') {
+        try { await navigator.clipboard.writeText(content); actions.toast(t.copied); }
+        catch { actions.toast(t.copyFailed, 'error'); }
+      } else {
+        const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+        try {
+          const anchor = document.createElement('a');
+          anchor.href = url;
+          anchor.download = `NodeWeare-${conv.id.replace(/[^a-zA-Z0-9._-]+/g, '-')}.md`;
+          anchor.click();
+        } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      }
     } catch {
-      actions.toast(t.copyFailed, 'error');
+      if (!ctrl.signal.aborted) actions.toast(t.historyFailed, 'error');
+    } finally {
+      if (transfer.current === ctrl) { transfer.current = null; setTransferring(false); }
     }
-  };
-  const exportMessages = () => {
-    const content = [`# ${conv.name}`, ...(messages || []).map((m) => `## ${m.senderName} · ${new Date(m.createdAt).toISOString()} · ${m.status}\n\n${m.content}`)].join('\n\n');
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `NodeWeare-${conv.id.replace(/[^a-zA-Z0-9._-]+/g, '-')}.md`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const rename = async () => {
     if (name.trim() && (await actions.renameConversation(conv.id, name.trim()))) setEditing(false);
@@ -115,10 +134,26 @@ export function ChatView({ conv }: { conv: Conversation }) {
     { label: pinned ? t.unpin : t.pin, icon: <Pin size={14} />, onClick: () => actions.togglePin(conv.id) },
     { label: t.rename, icon: <Pencil size={14} />, onClick: () => { setName(conv.name); setEditing(true); } },
     ...(ws || hasSession ? [{ label: t.newSession, icon: <RotateCcw size={14} />, onClick: () => actions.resetSession(conv.id), disabled: busy }] : []),
-    { label: t.copyConversation, icon: <Copy size={14} />, onClick: copy, disabled: !messages?.length },
-    { label: t.exportConversation, icon: <Download size={14} />, onClick: exportMessages, disabled: !messages?.length },
+    { label: t.copyConversation, icon: <Copy size={14} />, onClick: () => transferHistory('copy'), disabled: transferring },
+    { label: t.exportConversation, icon: <Download size={14} />, onClick: () => transferHistory('export'), disabled: transferring },
     { label: t.deleteConversation, icon: <Trash2 size={14} />, danger: true, disabled: busy, onClick: () => window.confirm(t.confirmDelete) && actions.deleteConversation(conv.id) },
   ];
+
+  const renderRow = (m: ChatMessage) => (
+    <MessageBubble
+      key={m.id}
+      msg={m}
+      member={members.get(m.senderRef)}
+      me={m.senderType === 'human' ? me : ''}
+      t={t}
+      lang={lang}
+      timeFormat={settings['chat.timeFormat']}
+      hideUntilDone={m.status === 'streaming' && !settings['chat.streaming']}
+      onQuote={actions.setQuote}
+      latest={m.id === last?.id}
+      quoted={m.replyToId && m.senderType === 'human' ? byId.get(m.replyToId) || null : undefined}
+    />
+  );
 
   return (
     <div className="chat">
@@ -152,7 +187,7 @@ export function ChatView({ conv }: { conv: Conversation }) {
             )}
             {!editing && (
               <span className="chat-sub" title={ws?.cwd}>
-                {busy ? t.typingReply : subline}
+                {transferring ? t.historyLoading : busy ? t.typingReply : subline}
               </span>
             )}
           </div>
@@ -174,28 +209,19 @@ export function ChatView({ conv }: { conv: Conversation }) {
         {searchOpen && (
           <div className="conv-search">
             <input className="input" type="search" autoFocus value={query} aria-label={t.searchMessages} placeholder={t.searchMessages} onChange={(e) => setQuery(e.target.value)} />
-            <span>{visible.length} / {messages?.length || 0}</span>
             <IconButton label={t.cancel} onClick={() => { setSearchOpen(false); setQuery(''); }}><X size={16} /></IconButton>
           </div>
         )}
 
         <div className="feed" ref={feedRef} onScroll={onScroll}>
           <div className="feed-inner">
-            {messages?.length === 0 && <p className="feed-empty">{ws ? t.taskEmptyFeed : t.emptyFeed}</p>}
-            {term && visible.length === 0 && <p className="feed-empty">{t.noMatches}</p>}
-            {visible.map((m) => (
-              <MessageBubble
-                key={m.id}
-                msg={m}
-                member={members.get(m.senderRef)}
-                me={me}
-                latest={m.id === last?.id}
-                quoted={m.replyToId && m.senderType === 'human' ? byId.get(m.replyToId) || null : undefined}
-              />
-            ))}
+            {!term && messages?.length === 0 && <p className="feed-empty">{ws ? t.taskEmptyFeed : t.emptyFeed}</p>}
+            {term
+              ? <HistoryResults key={JSON.stringify([conv.id, term])} id={conv.id} query={term} t={t} renderRow={renderRow} />
+              : (messages ?? EMPTY_MESSAGES).map(renderRow)}
           </div>
         </div>
-        {!following && (
+        {!term && !following && (
           <div className="jump-latest">
             <Button size="sm" onClick={() => { const el = feedRef.current; if (el) el.scrollTop = el.scrollHeight; stick.current = true; setFollowing(true); }}>
               <ArrowDown size={14} />

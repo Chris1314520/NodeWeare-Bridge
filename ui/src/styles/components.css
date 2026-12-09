@@ -511,6 +511,10 @@ select.input {
 .conv-search { display: flex; align-items: center; gap: 8px; padding: 8px 28px; border-bottom: 1px solid var(--line); }
 .conv-search input { flex: 1; min-width: 0; }
 .conv-search span { color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.history-nav { display: flex; align-items: center; gap: 8px; }
+.history-nav:empty { display: none; }
+.history-nav small { color: var(--ink-3); font-size: 12px; }
+.history-failed { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 48px 0; color: var(--ink-2); }
 
 .msg {
   animation: msg-in 260ms var(--ease-out);
