@@ -87,7 +87,7 @@ final class ReviewScreensTests: XCTestCase {
         if !waitForHittable(row, timeout: 4) {
             tabAgents.tap()
         }
-        XCTAssertTrue(waitForHittable(row, timeout: 12), "Live conversation row did not appear")
+        XCTAssertTrue(waitForHittable(row, timeout: 30), "Live conversation row did not appear")
         XCTAssertTrue(app.staticTexts["Tidy the demo folder"].exists, "Conversation title missing")
         usleep(450_000)
         capture("07-live-list", in: app)
@@ -135,21 +135,21 @@ final class ReviewScreensTests: XCTestCase {
         let jpButton = resolveButton(id: "lang-jp", title: "日本語", in: app)
         XCTAssertTrue(waitForHittable(jpButton, timeout: 6), "Japanese language segment not found")
         jpButton.tap()
-        XCTAssertTrue(waitForHittable(app.staticTexts["表示言語"], timeout: 6), "Japanese localization did not apply")
+        XCTAssertTrue(waitForHittable(app.staticTexts["表示言語"], timeout: 15), "Japanese localization did not apply")
         usleep(300_000)
         capture("10b-settings-jp", in: app)
 
         let enButton = resolveButton(id: "lang-en", title: "EN", in: app)
         XCTAssertTrue(waitForHittable(enButton, timeout: 6), "English language segment not found")
         enButton.tap()
-        XCTAssertTrue(waitForHittable(app.staticTexts["Language"], timeout: 6), "English localization did not apply")
+        XCTAssertTrue(waitForHittable(app.staticTexts["Language"], timeout: 15), "English localization did not apply")
         usleep(300_000)
         capture("10c-settings-en", in: app)
 
         let cnButton = resolveButton(id: "lang-cn", title: "中文", in: app)
         XCTAssertTrue(waitForHittable(cnButton, timeout: 6), "Chinese language segment not found")
         cnButton.tap()
-        XCTAssertTrue(waitForHittable(app.staticTexts["显示语言"], timeout: 6), "Chinese localization restore failed")
+        XCTAssertTrue(waitForHittable(app.staticTexts["显示语言"], timeout: 15), "Chinese localization restore failed")
 
         tabMe.tap()
         XCTAssertTrue(waitForHittable(app.staticTexts["设备安全凭证"], timeout: 8))

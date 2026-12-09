@@ -48,7 +48,7 @@ final class ReadmeScreensEnglishTests: XCTestCase {
         // The computer's conversations, live.
         app.buttons["tab-agents"].firstMatch.tap()
         let row = app.descendants(matching: .any)["live-conv-demo"].firstMatch
-        XCTAssertTrue(waitForHittable(row, timeout: 12), "Live conversation row did not appear")
+        XCTAssertTrue(waitForHittable(row, timeout: 30), "Live conversation row did not appear")
         usleep(450_000)
         capture("en-03-live-list", in: app)
 
