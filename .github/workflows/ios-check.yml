@@ -11,6 +11,7 @@ on:
       - 'src/store.mjs'
       - 'src/util/coalesce.mjs'
       - 'src/host/mobile-bridge.mjs'
+      - 'src/host/live-feed.mjs'
       - 'src/orchestrator/remote-manager.mjs'
       - '.github/workflows/ios-check.yml'
   push:
@@ -23,6 +24,7 @@ on:
       - 'src/store.mjs'
       - 'src/util/coalesce.mjs'
       - 'src/host/mobile-bridge.mjs'
+      - 'src/host/live-feed.mjs'
       - 'src/orchestrator/remote-manager.mjs'
       - '.github/workflows/ios-check.yml'
 permissions:

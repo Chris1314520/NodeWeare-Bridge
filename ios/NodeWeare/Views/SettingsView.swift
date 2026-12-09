@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("nw.language") private var languageRaw = AppLanguage.cn.rawValue
     @AppStorage("nw.haptics") private var hapticsEnabled = true
     @AppStorage("nw.splash") private var splashEnabled = true
+    @AppStorage(AppLock.storageKey) private var appLockEnabled = false
 
     let onReplaySplash: () -> Void
 
@@ -50,6 +51,7 @@ struct SettingsView: View {
                 appearanceCard(palette: palette)
                 languageCard(palette: palette)
                 motionAndHapticsCard(palette: palette)
+                privacyCard(palette: palette)
                 connectionAndVaultCard(palette: palette)
                 aboutCard(palette: palette)
             }
@@ -191,6 +193,45 @@ struct SettingsView: View {
         }
     }
 
+    /// Turning the lock on asks for Face ID first, so nobody locks themselves out by accident.
+    private var appLockBinding: Binding<Bool> {
+        Binding(
+            get: { appLockEnabled },
+            set: { wanted in
+                guard wanted else { appLockEnabled = false; return }
+                Task {
+                    let reason = lang.t("开启 NodeWeare 应用锁", jp: "NodeWeare のアプリロックをオン", en: "Turn on the NodeWeare app lock")
+                    if await AppLock.authenticate(reason: reason) { appLockEnabled = true }
+                }
+            }
+        )
+    }
+
+    private func privacyCard(palette: AppPalette) -> some View {
+        let available = AppLock.available
+        let method = AppLock.biometryName(lang)
+        return ElevatedCard(padding: 0) {
+            HStack(spacing: 12) {
+                iconBadge("lock.fill", color: palette.ink.opacity(0.85))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lang.t("应用锁", jp: "アプリロック", en: "App Lock"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(palette.ink)
+                    Text(available
+                         ? lang.t("每次回到 App 都要用\(method)解锁", jp: "アプリに戻るたびに\(method)で解除", en: "Unlock with \(method) every time you come back")
+                         : lang.t("先在 iPhone 上设置锁屏密码", jp: "先に iPhone のパスコードを設定してください", en: "Set a passcode on this iPhone first"))
+                        .font(.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer(minLength: 8)
+                LiquidGlassToggle(isOn: appLockBinding, disabled: !available, accessibilityLabelText: lang.t("应用锁", jp: "アプリロック", en: "App Lock"))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .accessibilityIdentifier("settings-app-lock")
+    }
+
     private func connectionAndVaultCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 0) {
             VStack(spacing: 0) {
@@ -249,13 +290,17 @@ struct SettingsView: View {
                     Text("NodeWeare Companion")
                         .font(.headline)
                         .foregroundStyle(palette.ink)
-                    Text(lang.t("v2.2.0 · 纯原生 SwiftUI · MIT 开源", jp: "v2.2.0 · ネイティブ SwiftUI · MIT", en: "v2.2.0 · Native SwiftUI · MIT"))
+                    Text(lang.t("v\(appVersion) · 纯原生 SwiftUI · MIT 开源", jp: "v\(appVersion) · ネイティブ SwiftUI · MIT", en: "v\(appVersion) · Native SwiftUI · MIT"))
                         .font(.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }
                 Spacer()
             }
         }
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 
     private func iconBadge(_ symbol: String, color: Color) -> some View {

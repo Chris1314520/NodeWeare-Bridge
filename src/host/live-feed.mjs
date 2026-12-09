@@ -51,7 +51,36 @@ export function compactMessage(m) {
     plan: Boolean(meta.plan),
     quota: meta.rateLimit?.status === 'rejected' ? { resetsAt: meta.rateLimit.resetsAt ?? null, autoResumeAt: meta.rateLimit.autoResumeAt ?? null } : null,
     attachments: Array.isArray(meta.attachments) ? meta.attachments.length : 0,
+    changes: changedFiles(tools),
   };
+}
+
+const EDIT_NAMES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const CODEX_CHANGE = /^(add|create|delete|remove|update|rename|move) (.+)$/;
+const MAX_CHANGES = 30;
+
+/**
+ * The files a turn changed, from its edit tools (all of them, not just the last few steps), for the
+ * phone's read-only "Changed files" list. Codex reports several "<kind> <path>" in one summary.
+ */
+export function changedFiles(tools) {
+  const files = new Map();
+  for (const t of Array.isArray(tools) ? tools : []) {
+    if (t?.kind !== 'edit' && !EDIT_NAMES.has(t?.name)) continue;
+    const summary = String(t.summary ?? '').trim();
+    if (!summary) continue;
+    const parts = summary.split(', ').map((x) => x.match(CODEX_CHANGE));
+    const entries = parts.every(Boolean)
+      ? parts.map((m) => ({ path: m[2], op: ['add', 'create'].includes(m[1]) ? 'add' : ['delete', 'remove'].includes(m[1]) ? 'delete' : 'edit' }))
+      : [{ path: summary, op: t.name === 'Write' ? 'write' : 'edit' }];
+    for (const e of entries) {
+      const path = clip(e.path, 200);
+      const prev = files.get(path);
+      files.delete(path);
+      files.set(path, { path, op: prev?.op === 'add' ? 'add' : e.op, status: clip(t.status, 16) });
+    }
+  }
+  return [...files.values()].slice(-MAX_CHANGES);
 }
 
 /** One row of the phone's conversation list. */

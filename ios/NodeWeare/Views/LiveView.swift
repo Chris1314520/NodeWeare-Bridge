@@ -21,10 +21,24 @@ struct LiveView: View {
     let onGoToDevices: () -> Void
 
     @State private var filter: LiveFilter = .all
+    @State private var query = ""
+    /// nil = every place; otherwise a `LivePlace.key`.
+    @State private var place: String?
 
     private var rows: [LiveConversation] {
-        filter == .all ? workspace.live : workspace.live.filter(\.busy)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return workspace.live.filter { row in
+            (filter == .all || row.busy)
+                && (place == nil || LivePlace(row).key == place)
+                && (needle.isEmpty || row.matches(needle))
+        }
     }
+    /// The places that have conversations, in list order, for the filter chips.
+    private var places: [LivePlace] {
+        var seen = Set<String>()
+        return workspace.live.map(LivePlace.init).filter { seen.insert($0.key).inserted }
+    }
+    private var isFiltering: Bool { place != nil || !query.trimmingCharacters(in: .whitespaces).isEmpty }
     private var workingCount: Int { workspace.live.filter(\.busy).count }
 
     var body: some View {
@@ -34,6 +48,8 @@ struct LiveView: View {
                 header(palette: palette)
                 if !workspace.live.isEmpty {
                     LiquidGlassSegmentedControl(options: LiveFilter.allCases, selection: $filter, title: { $0.title(for: lang) })
+                    searchField(palette: palette)
+                    if places.count > 1 { placeChips(palette: palette) }
                 }
                 if rows.isEmpty {
                     emptyCard(palette: palette)
@@ -88,6 +104,57 @@ struct LiveView: View {
         }
     }
 
+    private func searchField(palette: AppPalette) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.inkTertiary)
+            TextField(lang.t("搜索对话、Agent 或项目", jp: "会話・Agent・プロジェクトを検索", en: "Search conversations, agents, projects"), text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .accessibilityIdentifier("live-search")
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(palette.inkTertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("清除搜索", jp: "検索をクリア", en: "Clear search"))
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 42)
+        .background(palette.surfaceMuted, in: Capsule())
+    }
+
+    private func placeChips(palette: AppPalette) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(lang.t("全部位置", jp: "すべての場所", en: "Everywhere"), icon: "square.grid.2x2", selected: place == nil, palette: palette) { place = nil }
+                ForEach(places) { item in
+                    chip(item.title(lang), icon: item.icon, selected: place == item.key, palette: palette) {
+                        place = place == item.key ? nil : item.key
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .accessibilityIdentifier("live-place-filter")
+    }
+
+    private func chip(_ title: String, icon: String, selected: Bool, palette: AppPalette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(selected ? Color.white : palette.inkSecondary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(selected ? palette.accent : palette.surfaceMuted, in: Capsule())
+        }
+        .buttonStyle(SpringPressButtonStyle(scale: 0.96))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func listCard(palette: AppPalette) -> some View {
         ElevatedCard(padding: 0, cornerRadius: 22) {
             VStack(spacing: 0) {
@@ -138,6 +205,7 @@ struct LiveView: View {
         if workspace.selected == nil { return lang.t("还没有连接电脑", jp: "PC が未接続です", en: "No computer yet") }
         if workspace.connection != .online { return lang.t("等待电脑上线", jp: "PC のオンライン待ち", en: "Waiting for the computer") }
         if workspace.liveDisabled { return lang.t("电脑关掉了实时查看", jp: "PC 側でリアルタイム表示がオフです", en: "Live view is off on the computer") }
+        if isFiltering && !workspace.live.isEmpty { return lang.t("没有符合的对话", jp: "一致する会話はありません", en: "No matching conversations") }
         if filter == .working { return lang.t("现在没有 Agent 在干活", jp: "作業中の Agent はありません", en: "No agent is working right now") }
         return lang.t("电脑上还没有对话", jp: "PC にまだ会話がありません", en: "No conversations on the computer yet")
     }
@@ -155,6 +223,9 @@ struct LiveView: View {
             return lang.t("在电脑的 设置 → 设备与安全 里打开「手机可以实时看 Agent 干活」。",
                           jp: "PC の 設定 → デバイスとセキュリティ でオンにしてください。",
                           en: "Turn it on in Settings → Devices & security on the computer.")
+        }
+        if isFiltering && !workspace.live.isEmpty {
+            return lang.t("换个关键词，或者点「全部位置」。", jp: "別のキーワードを試すか「すべての場所」を選んでください。", en: "Try another word, or pick Everywhere.")
         }
         return lang.t("在电脑上新建一个对话让 Agent 干活，这里会实时出现。", jp: "PC で会話を始めると、ここにリアルタイムで表示されます。", en: "Start a conversation on the computer and it appears here live.")
     }
@@ -221,5 +292,45 @@ struct LiveRow: View {
         case "group": return lang.t("群聊", jp: "グループ", en: "Group")
         default: return row.agents.first ?? "Agent"
         }
+    }
+}
+
+/// Where a conversation runs, as a filter: this computer, one project folder, group chats, or other chats.
+struct LivePlace: Identifiable, Hashable {
+    let key: String
+    let kind: String
+    let folder: String?
+    var id: String { key }
+
+    init(_ row: LiveConversation) {
+        kind = row.place
+        folder = row.place == "folder" ? row.folder : nil
+        key = row.place == "folder" ? "folder:" + (row.folder ?? "") : row.place
+    }
+
+    var icon: String {
+        switch kind {
+        case "computer": return "desktopcomputer"
+        case "folder": return "folder"
+        case "group": return "person.3"
+        default: return "bubble.left"
+        }
+    }
+
+    func title(_ lang: AppLanguage) -> String {
+        switch kind {
+        case "computer": return lang.t("本计算机", jp: "この PC", en: "This computer")
+        case "folder": return folder ?? lang.t("项目", jp: "プロジェクト", en: "Project")
+        case "group": return lang.t("群聊", jp: "グループ", en: "Groups")
+        default: return lang.t("聊天", jp: "チャット", en: "Chats")
+        }
+    }
+}
+
+extension LiveConversation {
+    /// Search over what the row shows: title, agents, project, branch and the last reply.
+    func matches(_ needle: String) -> Bool {
+        [title, preview, folder ?? "", branch ?? "", agents.joined(separator: " ")]
+            .contains { $0.localizedCaseInsensitiveContains(needle) }
     }
 }

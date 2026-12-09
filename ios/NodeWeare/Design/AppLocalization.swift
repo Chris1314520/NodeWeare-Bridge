@@ -13,11 +13,6 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         AppLanguage(rawValue: UserDefaults.standard.string(forKey: "nw.language") ?? "") ?? .cn
     }
 
-    /// The in-app language for code outside the view tree (model errors). Same key as the @AppStorage setting.
-    static var current: AppLanguage {
-        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "nw.language") ?? "") ?? .cn
-    }
-
     var shortTitle: String {
         switch self {
         case .cn: return "中文"

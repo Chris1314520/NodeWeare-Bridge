@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct NodeWeareApp: App {
     @StateObject private var workspace = Workspace()
+    @StateObject private var appLock = AppLock()
     @Environment(\.scenePhase) private var phase
     @AppStorage("nw.appearance") private var appearanceRaw = AppAppearance.system.rawValue
     @AppStorage("nw.language") private var languageRaw = AppLanguage.cn.rawValue
@@ -35,7 +36,7 @@ struct NodeWeareApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                RootView(onReplaySplash: {
+                AdaptiveRootView(onReplaySplash: {
                     startSplash()
                 })
                 .environmentObject(workspace)
@@ -54,11 +55,19 @@ struct NodeWeareApp: App {
                     .id(splashRunID)
                     .zIndex(10)
                 }
+
+                if appLock.locked {
+                    LockScreenView()
+                        .transition(.opacity)
+                        .zIndex(20)
+                }
             }
             .tint(Color(red: 0.106, green: 0.306, blue: 0.847))
             .preferredColorScheme(resolvedAppearance.colorScheme)
             .environment(\.appLanguage, resolvedLanguage)
             .environment(\.locale, resolvedLanguage.locale)
+            .environmentObject(appLock)
+            .animation(.easeOut(duration: 0.2), value: appLock.locked)
             .onAppear {
                 guard !didEvaluateColdLaunch else { return }
                 didEvaluateColdLaunch = true
@@ -78,6 +87,7 @@ struct NodeWeareApp: App {
                     }
                 } else if next == .background {
                     didEnterBackground = true
+                    appLock.lockIfEnabled()
                     workspace.setForeground(false)
                     // Pre-arm splash blur while backgrounded so reopening never flashes unblurred content
                     if splashEnabled && !skipSplashForTests {

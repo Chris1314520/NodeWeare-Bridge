@@ -161,6 +161,7 @@ private struct AgentTurn: View {
                 }
             }
             if !message.tools.isEmpty { toolList }
+            if !message.changes.isEmpty { ChangedFilesCard(changes: message.changes, palette: palette) }
             if !message.text.isEmpty {
                 MarkdownBubbleContent(text: message.text, palette: palette)
                     .padding(12)
@@ -171,12 +172,7 @@ private struct AgentTurn: View {
                     .background(palette.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             if let quota = message.quota {
-                HStack(spacing: 6) {
-                    Image(systemName: "hourglass")
-                    Text(quotaText(quota))
-                }
-                .font(.caption)
-                .foregroundStyle(palette.warning)
+                QuotaCountdown(quota: quota, palette: palette)
             }
         }
         .accessibilityIdentifier("live-message-\(message.id)")
@@ -243,11 +239,103 @@ private struct AgentTurn: View {
             .padding(.vertical, 2)
             .background(color.opacity(0.12), in: Capsule())
     }
+}
 
-    private func quotaText(_ quota: LiveQuota) -> String {
-        let base = lang.t("额度用完，停在这里", jp: "使用枠の上限で停止", en: "Stopped: out of quota")
-        guard let auto = quota.autoResumeAt else { return base }
-        let time = Date(timeIntervalSince1970: auto / 1000).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(lang.locale))
-        return base + lang.t(" · \(time) 自动接着做", jp: " · \(time) に自動で続行", en: " · continues at \(time)")
+/// Out of quota: counts down to when the turn continues by itself (or the quota resets).
+private struct QuotaCountdown: View {
+    @Environment(\.appLanguage) private var lang
+    let quota: LiveQuota
+    let palette: AppPalette
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            HStack(spacing: 6) {
+                Image(systemName: "hourglass")
+                if let date = quota.resumeDate, date > context.date {
+                    Text(quota.autoResumeAt != nil
+                         ? lang.t("额度用完 · 自动接着做还有", jp: "使用枠の上限 · 自動で続行まで", en: "Out of quota · continues in")
+                         : lang.t("额度用完 · 恢复还有", jp: "使用枠の上限 · 回復まで", en: "Out of quota · resets in"))
+                    Text(date, style: .timer).monospacedDigit()
+                } else {
+                    Text(lang.t("额度用完，停在这里", jp: "使用枠の上限で停止", en: "Stopped: out of quota"))
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(palette.warning)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("live-quota")
+        }
+    }
+}
+
+/// The files this turn changed — read only, the phone never edits or undoes anything.
+private struct ChangedFilesCard: View {
+    @Environment(\.appLanguage) private var lang
+    let changes: [LiveChange]
+    let palette: AppPalette
+    @State private var expanded = false
+
+    private var shown: [LiveChange] { expanded ? changes : Array(changes.prefix(4)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "doc.on.doc").font(.caption).foregroundStyle(palette.accent)
+                Text(lang.t("改动的文件", jp: "変更したファイル", en: "Changed files")).font(.caption.weight(.semibold)).foregroundStyle(palette.ink)
+                Spacer()
+                Text("\(changes.count)").font(.caption.monospacedDigit()).foregroundStyle(palette.inkSecondary)
+            }
+            ForEach(shown) { change in
+                HStack(spacing: 7) {
+                    Text(mark(change.op))
+                        .font(.caption2.weight(.bold).monospaced())
+                        .foregroundStyle(color(change))
+                        .frame(width: 14)
+                    Text(change.fileName).font(.caption.weight(.medium).monospaced()).foregroundStyle(palette.ink).lineLimit(1)
+                    if !change.folder.isEmpty {
+                        Text(change.folder).font(.caption2.monospaced()).foregroundStyle(palette.inkTertiary).lineLimit(1).truncationMode(.head)
+                    }
+                    Spacer(minLength: 0)
+                    if change.status == "running" { ProgressView().controlSize(.mini) }
+                    else if change.status == "error" { Image(systemName: "xmark").font(.caption2.bold()).foregroundStyle(palette.redline) }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if changes.count > 4 {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Text(expanded
+                         ? lang.t("收起", jp: "閉じる", en: "Show less")
+                         : lang.t("还有 \(changes.count - 4) 个", jp: "ほか \(changes.count - 4) 件", en: "\(changes.count - 4) more"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(lang.t("只能查看；要撤销请到电脑上。", jp: "閲覧のみ。取り消しは PC で行います。", en: "View only; undo on the computer."))
+                .font(.caption2)
+                .foregroundStyle(palette.inkTertiary)
+        }
+        .padding(10)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.75))
+        .accessibilityIdentifier("live-changes")
+    }
+
+    private func mark(_ op: String) -> String {
+        switch op {
+        case "add", "write": return "+"
+        case "delete": return "−"
+        default: return "~"
+        }
+    }
+
+    private func color(_ change: LiveChange) -> Color {
+        switch change.op {
+        case "add", "write": return palette.online
+        case "delete": return palette.redline
+        default: return palette.warning
+        }
     }
 }

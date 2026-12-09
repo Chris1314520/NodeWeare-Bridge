@@ -85,22 +85,22 @@ final class Workspace: ObservableObject {
         }
         #endif
         do { pairings = try PairingVault.load() }
-        catch { self.error = AppLanguage.current.t(AppLanguage.current.t("无法读取设备配对。解锁手机后重新打开应用。", jp: "デバイスのペアリングを読み取れません。iPhone のロックを解除してアプリを開き直してください。", en: "Could not read your pairings. Unlock the phone and reopen the app."), jp: "デバイスのペアリングを読み取れません。iPhone のロックを解除してアプリを開き直してください。", en: "Could not read your pairings. Unlock the phone and reopen the app.") }
+        catch { self.error = AppLanguage.current.t("无法读取设备配对。解锁手机后重新打开应用。", jp: "デバイスのペアリングを読み取れません。iPhone のロックを解除してアプリを開き直してください。", en: "Could not read your pairings. Unlock the phone and reopen the app.") }
         if let first = pairings.first { select(first) }
     }
 
     @discardableResult
     func add(_ pairing: Pairing) -> Bool {
         let next = [pairing] + pairings.filter { $0.id != pairing.id }
-        guard next.count <= 20 else { error = AppLanguage.current.t(AppLanguage.current.t("最多保存 20 台电脑，请先移除不用的设备。", jp: "保存できる PC は 20 台までです。使っていないものを削除してください。", en: "You can save up to 20 computers. Remove one you no longer use first."), jp: "保存できる PC は 20 台までです。使っていないものを削除してください。", en: "You can save up to 20 computers. Remove one you no longer use first."); return false }
+        guard next.count <= 20 else { error = AppLanguage.current.t("最多保存 20 台电脑，请先移除不用的设备。", jp: "保存できる PC は 20 台までです。使っていないものを削除してください。", en: "You can save up to 20 computers. Remove one you no longer use first."); return false }
         do { try PairingVault.save(next); pairings = next; select(pairing); return true }
-        catch { self.error = AppLanguage.current.t(AppLanguage.current.t("无法安全保存配对。", jp: "ペアリングを安全に保存できません。", en: "Could not save the pairing securely."), jp: "ペアリングを安全に保存できません。", en: "Could not save the pairing securely."); return false }
+        catch { self.error = AppLanguage.current.t("无法安全保存配对。", jp: "ペアリングを安全に保存できません。", en: "Could not save the pairing securely."); return false }
     }
 
     func remove(_ pairing: Pairing) {
         let next = pairings.filter { $0.id != pairing.id }
         do { try PairingVault.save(next) }
-        catch { self.error = AppLanguage.current.t(AppLanguage.current.t("无法更新设备记录。", jp: "デバイス記録を更新できません。", en: "Could not update the device list."), jp: "デバイス記録を更新できません。", en: "Could not update the device list."); return }
+        catch { self.error = AppLanguage.current.t("无法更新设备记录。", jp: "デバイス記録を更新できません。", en: "Could not update the device list."); return }
         pairings = next
         if selected?.id == pairing.id {
             closeTransport()
@@ -117,7 +117,7 @@ final class Workspace: ObservableObject {
         resetLive()
         attempts = 0
         do { cipher = try RoomCipher(pairing); if foreground { connect() } }
-        catch { self.error = AppLanguage.current.t(AppLanguage.current.t("配对密钥无法读取。", jp: "ペアリングキーを読み取れません。", en: "Could not read the pairing key."), jp: "ペアリングキーを読み取れません。", en: "Could not read the pairing key."); connection = .offline }
+        catch { self.error = AppLanguage.current.t("配对密钥无法读取。", jp: "ペアリングキーを読み取れません。", en: "Could not read the pairing key."); connection = .offline }
     }
 
     func setForeground(_ value: Bool) {
@@ -229,7 +229,7 @@ final class Workspace: ObservableObject {
         let token = generation
         Task {
             do { try await send(body, token: token) }
-            catch { if generation == token { self.error = AppLanguage.current.t(AppLanguage.current.t("发送未确认；请重新同步状态。", jp: "送信が確認できません。状態を再同期してください。", en: "Not confirmed as sent; resync the status."), jp: "送信が確認できません。状態を再同期してください。", en: "Not confirmed as sent; resync the status."); disconnected(token) } }
+            catch { if generation == token { self.error = AppLanguage.current.t("发送未确认；请重新同步状态。", jp: "送信が確認できません。状態を再同期してください。", en: "Not confirmed as sent; resync the status."); disconnected(token) } }
         }
     }
 

@@ -38,6 +38,7 @@ const messages = [
       ],
       tools: [
         { id: 't1', name: 'Bash', summary: 'ls -la', status: 'done' },
+        { id: 't3', name: 'Write', kind: 'edit', summary: 'Documents/summary.md', status: 'done' },
         { id: 't2', name: 'Read', summary: 'notes.txt', status: 'running' },
       ],
     },

@@ -55,8 +55,32 @@ struct LiveSubagent: Codable, Hashable {
 }
 
 struct LiveQuota: Codable, Hashable {
+    /// Unix seconds (Claude's rate-limit reset).
     let resetsAt: Double?
+    /// Unix milliseconds (when NodeWeare will continue the turn by itself).
     let autoResumeAt: Double?
+
+    /// When work can go on again: the automatic continue if there is one, else the quota reset.
+    var resumeDate: Date? {
+        if let auto = autoResumeAt { return Date(timeIntervalSince1970: auto / 1000) }
+        if let reset = resetsAt { return Date(timeIntervalSince1970: reset) }
+        return nil
+    }
+}
+
+/// One file the turn changed (host: changedFiles in src/host/live-feed.mjs). Read-only on the phone.
+struct LiveChange: Codable, Hashable, Identifiable {
+    let path: String
+    /// "add", "write", "edit" or "delete".
+    let op: String
+    let status: String
+    var id: String { path }
+
+    var fileName: String { (path as NSString).lastPathComponent }
+    var folder: String {
+        let dir = (path as NSString).deletingLastPathComponent
+        return dir == "." ? "" : dir
+    }
 }
 
 /// One message of a watched conversation: text tail, tool steps, to-dos, sub-agents, quota stop.
@@ -74,9 +98,10 @@ struct LiveMessage: Codable, Identifiable, Hashable {
     let plan: Bool
     let quota: LiveQuota?
     let attachments: Int
+    let changes: [LiveChange]
 
     enum CodingKeys: String, CodingKey {
-        case id, sender, senderType, status, at, text, tools, toolCount, todos, subagents, plan, quota, attachments
+        case id, sender, senderType, status, at, text, tools, toolCount, todos, subagents, plan, quota, attachments, changes
     }
 
     init(from decoder: Decoder) throws {
@@ -94,6 +119,7 @@ struct LiveMessage: Codable, Identifiable, Hashable {
         plan = (try? c.decode(Bool.self, forKey: .plan)) ?? false
         quota = try? c.decode(LiveQuota.self, forKey: .quota)
         attachments = (try? c.decode(Int.self, forKey: .attachments)) ?? 0
+        changes = (try? c.decode([LiveChange].self, forKey: .changes)) ?? []
     }
 
     var isHuman: Bool { senderType == "human" }

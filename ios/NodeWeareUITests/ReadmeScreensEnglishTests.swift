@@ -56,6 +56,7 @@ final class ReadmeScreensEnglishTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Fixture reply: live view is working."].waitForExistence(timeout: 15))
         usleep(450_000)
         capture("en-04-live-thread", in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["live-changes"].firstMatch.exists, "Changed files card missing")
         // Dark screens: relaunch with dark appearance from the argument domain, so nothing is saved
         // into the app's defaults (the Chinese review test that runs next stays as it was).
         app.terminate()
