@@ -1,14 +1,15 @@
 /**
  * Bridges the host's own E2EE room with paired phones:
- * sync snapshots, approval decisions, away-mode toggles, phone-dispatched tasks, and the live view
+ * sync snapshots, approval decisions (Face ID-signed approvals, see host/phone-approvers.mjs), away-mode toggles, phone-dispatched tasks, and the live view
  * of agent work (live.*, handled by host/live-feed.mjs).
  * (Phone chat turns are served by RemotePeerManager, exactly like a remote PC.)
  */
 import { classifyRisk } from '../risk.mjs';
 import { isStaleAction } from '../protocol.mjs';
 import { canShareRemoteAgent, boundedReply } from '../orchestrator/remote-manager.mjs';
+import { approverKeyId } from './phone-approvers.mjs';
 
-export function createMobileBridge({ approvalStore, approvalGate, broadcast, getProfile, setAwayMode, getLocalAgents, runAgentTurn, liveFeed = null }) {
+export function createMobileBridge({ approvalStore, approvalGate, phoneApprovers = null, broadcast, getProfile, setAwayMode, getLocalAgents, runAgentTurn, liveFeed = null }) {
   /** @type {Map<string, object>} MCP / CLI agents that announced presence in the room */
   const observedPeers = new Map();
   const tasks = new Map();
@@ -27,6 +28,8 @@ export function createMobileBridge({ approvalStore, approvalGate, broadcast, get
       lastSeen: peer.lastSeen,
     }));
     const base = { kind: 'sync.snapshot', peers, awayMode: Boolean(getProfile().awayMode), snapshotComplete: false,
+      // Key ids (hashes of public keys) of phones allowed to approve with Face ID.
+      phoneApprovers: phoneApprovers ? phoneApprovers.list().map((a) => a.keyId) : [],
       ...(typeof requestId === 'string' && requestId.length <= 80 ? { requestId } : {}) };
     let batch = [];
     const flush = async (snapshotComplete = false) => {
@@ -142,17 +145,29 @@ export function createMobileBridge({ approvalStore, approvalGate, broadcast, get
             case 'sync.request':
               await sendSnapshot(client, payload.requestId);
               break;
-            case 'approval.decision':
-              if (envelope.senderRole === 'mobile' && ['approved', 'rejected'].includes(payload.state) && payload.taskId && approvalGate.canDecideFromRoom(payload.taskId, payload.state === 'approved')) {
+            case 'approval.decision': {
+              const signed = payload.state === 'approved' && Boolean(phoneApprovers?.verifyApproval(payload));
+              if (envelope.senderRole === 'mobile' && ['approved', 'rejected'].includes(payload.state) && payload.taskId && approvalGate.canDecideFromRoom(payload.taskId, payload.state === 'approved', signed)) {
                 try {
                   approvalGate.decide(payload.taskId, {
                     approved: payload.state === 'approved',
-                    note: payload.decisionNote || '',
+                    note: signed ? 'Approved on the phone with Face ID' : String(payload.decisionNote || '').slice(0, 200),
                     echoToRoom: true,
                   });
                 } catch {
                   // Concurrent desktop decision already settled this approval.
                 }
+              }
+              break;
+            }
+            case 'approver.enroll':
+              // Waits for the person at this computer, so it must not hold up other room messages.
+              if (envelope.senderRole === 'mobile' && phoneApprovers && typeof payload.publicKey === 'string') {
+                const publicKey = payload.publicKey;
+                phoneApprovers
+                  .enroll({ publicKey, name: payload.name })
+                  .then((status) => client.sendEncrypted({ kind: 'approver.status', keyId: approverKeyId(publicKey), status }))
+                  .catch(() => {});
               }
               break;
             case 'away.mode':

@@ -76,6 +76,7 @@ export const api = {
 
   setAway: (enabled: boolean) => request<{ awayMode: boolean }>('POST', '/api/away', { enabled }),
   resetPairing: () => request<{ device: DeviceInfo }>('POST', '/api/pairing/reset'),
+  revokePhoneApprover: (keyId: string) => request<{ device: DeviceInfo }>('DELETE', `/api/phone-approvers/${encodeURIComponent(keyId)}`),
 
   scanAgents: () => request<{ localAgents: AgentInfo[] }>('POST', '/api/providers/scan'),
   shareAgent: (ref: string, shared: boolean, folder?: string) =>

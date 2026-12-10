@@ -1,9 +1,10 @@
 /**
  * Devices page (iOS "设备"): this computer and how it is reachable, the phone pairing code,
- * other computers you pulled agents from, Away Guard, and what end-to-end encryption protects.
+ * phones that may approve with Face ID, other computers you pulled agents from, Away Guard, and what
+ * end-to-end encryption protects.
  */
 import React, { useState } from 'react';
-import { Fingerprint, Laptop, Link2, Lock, LockKeyhole, Monitor, RotateCcw, Smartphone, Unplug, Zap } from 'lucide-react';
+import { Fingerprint, Laptop, Link2, Lock, LockKeyhole, Monitor, RotateCcw, ScanFace, Smartphone, Unplug, Zap } from 'lucide-react';
 import { format } from '../lib/i18n';
 import { useStore } from '../state/store';
 import { Card, CardHeader, LargeTitle, PageScroll, Pill, Row } from '../components/ios';
@@ -119,6 +120,19 @@ export function DevicesPage() {
       <Card>
         <CardHeader icon={Smartphone} title={t.phoneCard} hint={t.stepPhoneHint} />
         <PairingCode />
+        {d?.phoneApprovers?.map((phone) => (
+          <Row
+            key={phone.keyId}
+            icon={ScanFace}
+            color="green"
+            title={`${phone.name} · ${t.phoneApprover}`}
+            hint={`${t.phoneApproverHint} · ${phone.keyId.match(/.{4}/g)?.join(' ')}`}
+          >
+            <Button size="sm" onClick={() => actions.revokePhoneApprover(phone.keyId)}>
+              {t.removeApprover}
+            </Button>
+          </Row>
+        ))}
       </Card>
 
       <RemoteComputers />

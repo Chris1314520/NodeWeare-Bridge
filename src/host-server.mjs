@@ -44,6 +44,7 @@ import { HttpError, guardAdminRequest, sendJson } from './host/http.mjs';
 import { createEventHub } from './host/event-hub.mjs';
 import { createApprovalGate } from './host/approval-gate.mjs';
 import { createMobileBridge } from './host/mobile-bridge.mjs';
+import { createPhoneApprovers } from './host/phone-approvers.mjs';
 import { buildRoutes, createRouter } from './host/routes.mjs';
 import { AttachmentStore } from './host/attachments.mjs';
 import { createLimitResume } from './host/limit-resume.mjs';
@@ -202,6 +203,13 @@ export async function createNodeWeareHost({
     broadcast,
     getHostClient: () => remoteManager?.hostClient,
     getProfile: () => profile,
+  });
+  // Phones that may approve redlines with Face ID; the device card lists them.
+  const phoneApprovers = createPhoneApprovers({
+    getProfile: () => profile,
+    patchProfile,
+    approvalGate,
+    onChange: () => { deviceInfo().then((device) => broadcast({ type: 'device.updated', device })).catch(() => {}); },
   });
 
   remoteManager = new RemotePeerManager({
@@ -465,6 +473,7 @@ export async function createNodeWeareHost({
     liveFeed,
     approvalStore,
     approvalGate,
+    phoneApprovers,
     broadcast,
     getProfile: () => profile,
     setAwayMode,
@@ -510,6 +519,7 @@ export async function createNodeWeareHost({
       awayMode: Boolean(profile.awayMode),
       tunnel: Boolean(tunnel),
       homeDir: os.homedir(),
+      phoneApprovers: phoneApprovers.list(),
     };
   }
 
@@ -623,6 +633,12 @@ export async function createNodeWeareHost({
 
     setAwayMode: (enabled) => setAwayMode(enabled),
 
+    /** Stops a phone from approving redlines (it can still watch and reject). */
+    async revokePhoneApprover(keyId) {
+      if (!phoneApprovers.revoke(String(keyId))) throw new HttpError(404, 'That phone cannot approve.');
+      return deviceInfo();
+    },
+
     /** Rotates room id + key: every paired phone / PC is cut off and must re-scan. */
     async resetPairing() {
       if (resettingPairing) throw new HttpError(409, 'Pairing reset is already in progress.');
@@ -631,7 +647,8 @@ export async function createNodeWeareHost({
         await Promise.all([mobileBridge.clear(), remoteManager.stopHostRoom(), groupRouter.stopAll()]);
         approvalGate.cancelAll('Pairing reset; approval canceled');
         approvalStore.cancelUnfinished('Pairing reset; task canceled');
-        patchProfile({ roomId: generateRoomId(), keyB64: generateSecretKey(), pairingPin: generatePairingPin() });
+        // A new key cuts every device off, including phones that could approve: they enroll again.
+        patchProfile({ roomId: generateRoomId(), keyB64: generateSecretKey(), pairingPin: generatePairingPin(), phoneApprovers: [] });
         await startHostRoom();
         const device = await deviceInfo();
         broadcast({ type: 'device.updated', device });

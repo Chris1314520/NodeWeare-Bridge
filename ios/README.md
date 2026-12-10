@@ -15,8 +15,8 @@ controls. It does not embed a WebView or require the legacy uni-app build.
 
 ## What the phone does
 
-The phone **watches** the agents on your computers and can **stop** a turn. It never sends work and
-never approves a redline action.
+The phone **watches** the agents on your computers and can **stop** a turn. It never sends work. It can
+reject a redline action, and approve one with Face ID once the computer allowed this phone.
 
 - **Agent**: every conversation on the computer, busy first, with search and a filter by place
   (this computer, a project folder, groups). With more than one paired computer, *All computers*
@@ -31,6 +31,10 @@ never approves a redline action.
   and actions waiting; a Lock Screen / Dynamic Island card while agents work. They share data with
   the app through the App Group `group.org.nodeweare.ios` (counts and titles only).
 - **App lock** (Settings): Face ID / Touch ID / passcode every time you come back to the app.
+- **Approve with Face ID** (Activity): the first time, tap *Turn on Face ID approval* and click Allow on
+  the computer (the key shown there should match). The phone signs each approval with a Secure Enclave
+  key that only works after Face ID; the computer checks the signature, the action and the time.
+  Changing Face ID, resetting pairing, or removing the phone on the desktop *Devices* page turns it off.
 - **iPad**: a sidebar with the sections; the Agent section shows the list and the conversation side by side.
 
 For a device build, set your own team and change the bundle identifiers and the App Group to ones
@@ -47,8 +51,9 @@ your team owns (`project.yml`).
   you want visible on the phone.
 - The client saves up to twenty computers in the device-only Keychain; it handshakes with one
   selected computer at a time. Shared Agent chat, stop requests, activity history, reject
-  pending approvals, and turning on away protection are available. Sensitive approval and
-  disabling away protection stay on the desktop.
+  pending approvals, Face ID-signed approvals (after the computer allows this phone), and turning on
+  away protection are available. Allowing a phone to approve and disabling away protection stay on
+  the desktop.
 - Connection status is based on an encrypted reply echoing a fresh sync request ID and a
   completed snapshot. It does not mark a relay handshake alone as an online host.
 - Text chat is live in the foreground. Sessions are held in memory (up to 60 messages per

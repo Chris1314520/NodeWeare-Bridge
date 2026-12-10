@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct SharedAgent: Codable, Identifiable, Equatable, Hashable {
     let id, handle, name, provider: String
@@ -12,6 +13,9 @@ struct ActivityItem: Codable, Identifiable {
     struct Details: Codable {
         let agentName, summary, command: String?
         let desktopOnly: Bool?
+        /// How this phone may approve: "signed" (with Face ID once enrolled), "open", or "never" (desktop only).
+        /// Older computers omit it and accept rejections only.
+        let phoneApprove: String?
     }
     let id: String
     let kind: String?
@@ -25,6 +29,9 @@ struct ActivityItem: Codable, Identifiable {
 
 @MainActor
 final class Workspace: ObservableObject {
+    /// Asking this computer to let the phone approve with Face ID.
+    enum Enrollment: Equatable { case idle, waiting, rejected, failed }
+
     enum Connection: String {
         case idle = "未连接", connecting = "连接中", online = "已同步", offline = "连接中断"
 
@@ -48,6 +55,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var liveDisabled = false
     @Published private(set) var liveLoaded = false
     @Published private(set) var awayMode = false
+    /// Key ids of the phones this computer lets approve with Face ID (from its sync snapshot).
+    @Published private(set) var phoneApprovers: Set<String> = []
+    @Published private(set) var enrollment: Enrollment = .idle
     @Published private(set) var lastSync: Date?
     @Published private(set) var hostName = ""
     @Published var error: String?
@@ -77,6 +87,9 @@ final class Workspace: ObservableObject {
     private var catalogConfirmed = false
     private var snapshotConfirmed = false
     private var snapshotItems: [ActivityItem] = []
+    /// The computer's device id, which every Face ID approval is signed for.
+    private var hostDeviceID = ""
+    private var cachedApproverKeyID: String?
 
     init() {
         #if DEBUG
@@ -106,6 +119,7 @@ final class Workspace: ObservableObject {
             closeTransport()
             selected = nil; cipher = nil; connection = .idle
             agents = []; activity = []; resetLive(); hostName = ""; lastSync = nil; awayMode = false
+            phoneApprovers = []; enrollment = .idle; hostDeviceID = ""
             if let first = next.first { select(first) }
         }
     }
@@ -114,6 +128,7 @@ final class Workspace: ObservableObject {
         closeTransport()
         selected = pairing
         agents = []; activity = []; hostName = ""; lastSync = nil; awayMode = false
+        phoneApprovers = []; enrollment = .idle; hostDeviceID = ""
         resetLive()
         attempts = 0
         do { cipher = try RoomCipher(pairing); if foreground { connect() } }
@@ -242,6 +257,57 @@ final class Workspace: ObservableObject {
     func reject(_ item: ActivityItem) {
         guard item.state == "pending", item.kind == "approval" else { return }
         action(["kind": "approval.decision", "taskId": item.id, "state": "rejected", "decisionNote": "Rejected on iOS"])
+    }
+
+    // MARK: Face ID approval (see PhoneApprover)
+
+    /// This phone's approver key id, read only once some computer has enrolled any phone.
+    private var approverKeyID: String? {
+        if cachedApproverKeyID == nil { cachedApproverKeyID = PhoneApprover.keyID() }
+        return cachedApproverKeyID
+    }
+
+    /// True when the selected computer lets this phone approve with Face ID.
+    var canApproveWithFaceID: Bool {
+        guard PhoneApprover.available, !phoneApprovers.isEmpty, let id = approverKeyID else { return false }
+        return phoneApprovers.contains(id)
+    }
+
+    /// Whether the phone could ask for Face ID approval on this item (the computer supports it).
+    func mayEnroll(for item: ActivityItem) -> Bool {
+        PhoneApprover.available && item.payload?.phoneApprove == "signed" && !canApproveWithFaceID
+    }
+
+    /// Sends this phone's public key; the person at the computer allows or refuses it there.
+    func requestFaceIDApproval() {
+        guard connection == .online, enrollment != .waiting else { return }
+        guard let key = try? PhoneApprover.publicKeyBase64() else { enrollment = .failed; return }
+        cachedApproverKeyID = nil
+        enrollment = .waiting
+        action(["kind": "approver.enroll", "publicKey": key, "name": String(UIDevice.current.name.prefix(60))])
+    }
+
+    /// Face ID, then an approval signed for this computer, this item and this moment.
+    func approve(_ item: ActivityItem) async {
+        guard item.state == "pending", item.kind == "approval", connection == .online,
+              canApproveWithFaceID, !hostDeviceID.isEmpty, let keyID = approverKeyID else { return }
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let lang = AppLanguage.current
+        let reason = lang.t("批准：", jp: "承認：", en: "Approve: ") + String((item.title ?? "").prefix(80))
+        do {
+            let signature = try await PhoneApprover.sign(
+                PhoneApprover.message(hostDeviceID: hostDeviceID, taskID: item.id, state: "approved", ts: ts), reason: reason
+            )
+            action(["kind": "approval.decision", "taskId": item.id, "state": "approved",
+                    "keyId": keyID, "ts": ts, "signature": signature.base64EncodedString()])
+        } catch PhoneApprover.Failure.keyChanged {
+            phoneApprovers.remove(keyID); cachedApproverKeyID = nil
+            error = lang.t("Face ID 有变动，原来的批准钥匙已失效。请重新开启刷脸批准。",
+                           jp: "Face ID が変更されたため、承認キーが無効になりました。もう一度 Face ID 承認をオンにしてください。",
+                           en: "Face ID changed, so the approval key no longer works. Turn on Face ID approval again.")
+        } catch {
+            // Canceled at the Face ID prompt: nothing was sent.
+        }
     }
 
     // MARK: Live view — watch agent work on the computer (never sends work, never approves)
@@ -375,6 +441,7 @@ final class Workspace: ObservableObject {
                 // Chat agents, plus coding agents the desktop shares read-only inside one folder (v2.3).
                 agents = Array(list.filter { ["simulator", "ollama", "openai-compat", "claude", "codex"].contains($0.provider) }.prefix(64))
                 hostName = payload["hostName"] as? String ?? selected?.label ?? ""
+                hostDeviceID = String((payload["deviceId"] as? String ?? hostDeviceID).prefix(64))
                 let truncatedLabel = String(hostName.prefix(128))
                 if var pair = selected, pair.label != truncatedLabel, !truncatedLabel.isEmpty {
                     pair.label = truncatedLabel
@@ -392,6 +459,16 @@ final class Workspace: ObservableObject {
                 snapshotConfirmed = true
             }
             awayMode = payload["awayMode"] as? Bool ?? awayMode
+            if let keys = payload["phoneApprovers"] as? [String] { phoneApprovers = Set(keys.prefix(16)) }
+        case "approver.status":
+            guard let keyID = payload["keyId"] as? String, keyID == approverKeyID else { return }
+            switch payload["status"] as? String {
+            case "enrolled": phoneApprovers.insert(keyID); enrollment = .idle
+            case "rejected": enrollment = .rejected
+            case "pending": enrollment = .waiting
+            default: enrollment = .failed
+            }
+            return
         case "approval.request":
             if let item = decode(payload["item"], as: ActivityItem.self) { upsert(item) }
         case "approval.decision", "task.update":

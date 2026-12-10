@@ -175,31 +175,85 @@ struct ActivityView: View {
 
                     if isPendingApproval {
                         Divider().overlay(palette.hairline)
-                        HStack(spacing: 10) {
-                            Text(lang.t("批准请返回电脑端操作", jp: "承認は PC 側で行ってください", en: "Approve on desktop"))
-                                .font(.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                            Spacer()
-                            Button {
-                                rejecting = item
-                            } label: {
-                                Label(lang.t("拒绝此操作", jp: "拒否する", en: "Reject"), systemImage: "xmark.shield.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 38)
-                                    .background(palette.redline, in: Capsule())
-                            }
-                            .buttonStyle(SpringPressButtonStyle(scale: 0.95))
-                            .disabled(workspace.connection != .online)
-                            .opacity(workspace.connection == .online ? 1 : 0.45)
-                        }
+                        decisionBar(item, palette: palette)
                     }
                 }
                 .padding(16)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardRadius, style: .continuous))
+    }
+
+    /// Reject is always here. Approve needs Face ID and a computer that enrolled this phone;
+    /// until then the left side says where to approve, or offers to turn Face ID approval on.
+    @ViewBuilder
+    private func decisionBar(_ item: ActivityItem, palette: AppPalette) -> some View {
+        let online = workspace.connection == .online
+        let canApprove = workspace.canApproveWithFaceID && item.payload?.phoneApprove != "never"
+        HStack(spacing: 10) {
+            if canApprove {
+                Button {
+                    Task { await workspace.approve(item) }
+                } label: {
+                    Label(lang.t("\(PhoneApprover.biometryName) 批准", jp: "\(PhoneApprover.biometryName) で承認", en: "Approve with \(PhoneApprover.biometryName)"),
+                          systemImage: "faceid")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(palette.online, in: Capsule())
+                }
+                .buttonStyle(SpringPressButtonStyle(scale: 0.95))
+                .accessibilityIdentifier("approve-faceid")
+            } else {
+                approveHint(item, palette: palette)
+            }
+            Spacer(minLength: 6)
+            Button {
+                rejecting = item
+            } label: {
+                Label(lang.t("拒绝此操作", jp: "拒否する", en: "Reject"), systemImage: "xmark.shield.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 38)
+                    .background(palette.redline, in: Capsule())
+            }
+            .buttonStyle(SpringPressButtonStyle(scale: 0.95))
+        }
+        .disabled(!online)
+        .opacity(online ? 1 : 0.45)
+    }
+
+    @ViewBuilder
+    private func approveHint(_ item: ActivityItem, palette: AppPalette) -> some View {
+        if workspace.mayEnroll(for: item) {
+            switch workspace.enrollment {
+            case .waiting:
+                Label(lang.t("去电脑上点“允许”", jp: "PC で「許可」を押してください", en: "Click Allow on the computer"), systemImage: "desktopcomputer")
+                    .font(.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            default:
+                Button {
+                    workspace.requestFaceIDApproval()
+                } label: {
+                    Text(workspace.enrollment == .rejected
+                        ? lang.t("电脑拒绝了，再申请一次", jp: "PC で拒否されました。もう一度申請", en: "Refused on the computer. Ask again")
+                        : workspace.enrollment == .failed
+                        ? lang.t("没开成，再试一次", jp: "オンにできませんでした。再試行", en: "Couldn't turn it on. Try again")
+                        : lang.t("开启 \(PhoneApprover.biometryName) 批准", jp: "\(PhoneApprover.biometryName) 承認をオン", en: "Turn on \(PhoneApprover.biometryName) approval"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("enroll-faceid")
+            }
+        } else {
+            Text(lang.t("批准请返回电脑端操作", jp: "承認は PC 側で行ってください", en: "Approve on desktop"))
+                .font(.caption)
+                .foregroundStyle(palette.inkSecondary)
+        }
     }
 
     private func statusBadge(_ state: String, palette: AppPalette) -> some View {

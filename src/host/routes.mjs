@@ -45,6 +45,7 @@ export function buildRoutes(host) {
     // ---------- Device & security ----------
     ['POST', '/api/away', async ({ body }) => ok({ awayMode: host.setAwayMode(Boolean((await body()).enabled)) })],
     ['POST', '/api/pairing/reset', async () => ok({ device: await host.resetPairing() })],
+    ['DELETE', /^\/api\/phone-approvers\/([0-9a-f]{16})$/, async ({ params }) => ok({ device: await host.revokePhoneApprover(params[0]) })],
 
     // ---------- Local agents ----------
     ['POST', '/api/providers/scan', async () => ok({ localAgents: await host.rescanAgents() })],

@@ -100,18 +100,19 @@ For Claude Code or Codex to do work, install and sign in to their own CLIs on th
   </tr>
 </table>
 
-A native iOS / iPadOS companion (SwiftUI, CryptoKit, Keychain, QR pairing). The phone **watches** every agent on your computers and can **stop** a turn; it **cannot send work or approve** redline actions.
+A native iOS / iPadOS companion (SwiftUI, CryptoKit, Keychain, QR pairing). The phone **watches** every agent on your computers and can **stop** a turn. It never sends work; it can reject redline actions, and approve them with **Face ID** once you allow that phone on the computer.
 
 - Search and filter conversations by project, or list **all your computers** together.
 - Each turn shows its to-dos, sub-agents, tool steps, a read-only list of **changed files**, and a countdown when it stopped for quota.
 - **Notifications** when an agent finishes or an action waits for you at the computer, a **home-screen widget**, and a **Lock Screen / Dynamic Island** card while agents work. With the app closed, iOS checks in the background now and then; there is no push server.
+- **Approve with Face ID**: the phone keeps a signing key in its Secure Enclave that only works after Face ID. You allow the phone once on the desktop (*Devices*), and from then on the computer accepts an approval only with a fresh signature for that exact action. Remove the phone there at any time.
 - Optional **Face ID app lock**, and a side-by-side layout on **iPad**.
 
 Live frames are encrypted and never stored by the relay; turn the live view off under *Settings → Devices & security* on the desktop.
 
 ## The redline
 
-- **The redline does not depend on the mode**: recursive deletes, force pushes, secret files, publishing and privilege changes (HIGH / CRITICAL) always wait for a human on the desktop. A phone can reject them but never approve.
+- **The redline does not depend on the mode**: recursive deletes, force pushes, secret files, publishing and privilege changes (HIGH / CRITICAL) always wait for a human: on the desktop, or on a phone you allowed to approve with Face ID. Any paired phone can reject them.
 - Three permission modes: **Supervised**, **Auto edits** (default), **Full access**. Every Claude tool call goes through NodeWeare's policy, even calls your own Claude settings would auto-allow; Codex maps onto its OS sandbox (read-only / workspace-write).
 - **Zero-knowledge relay**: AES-256-GCM end to end; the key lives only in the pairing link's `#fragment`.
 - The admin API binds to `127.0.0.1` and checks local origins; agent-running requests carry an authenticated send time, so stale or replayed requests are refused.

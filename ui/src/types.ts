@@ -8,6 +8,8 @@ export interface DeviceInfo {
   qrDataUrl: string;
   awayMode: boolean;
   tunnel: boolean;
+  /** Phones enrolled to approve redline actions with Face ID (older hosts omit it). */
+  phoneApprovers?: { keyId: string; name: string; addedAt: string }[];
 }
 
 export interface AccountInfo {

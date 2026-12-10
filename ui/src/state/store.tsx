@@ -426,6 +426,7 @@ function useWorkspace() {
 
       setAway: (enabled: boolean) => attempt(() => api.setAway(enabled)),
       resetPairing: () => attempt(() => api.resetPairing(), tRef.current.pairingResetDone),
+      revokePhoneApprover: (keyId: string) => attempt(() => api.revokePhoneApprover(keyId)),
       scanAgents: () => attempt(() => api.scanAgents()),
       shareAgent: (ref: string, shared: boolean, folder?: string) => attempt(() => api.shareAgent(ref, shared, folder)),
       openLogin: (ref: string) => attempt(() => api.openLogin(ref)),

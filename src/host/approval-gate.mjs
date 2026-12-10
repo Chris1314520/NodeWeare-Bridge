@@ -15,7 +15,7 @@ export function createApprovalGate({ approvalStore, broadcast, getHostClient, ge
     getHostClient()?.sendEncrypted(payload).catch(() => {});
   }
 
-  function request({ agentName, hostName, title, summary, command, diff = null, risk, conversationId = null, signal = null, allowRoomDecision = true }) {
+  function request({ agentName, hostName, title, summary, command, diff = null, risk, conversationId = null, signal = null, allowRoomDecision = true, phoneMayApprove = true }) {
     if (closed || signal?.aborted) return Promise.resolve({ approved: false, note: 'Approval canceled' });
     const profile = getProfile();
     const id = crypto.randomUUID();
@@ -35,6 +35,8 @@ export function createApprovalGate({ approvalStore, broadcast, getHostClient, ge
         summary,
         risk,
         desktopOnly: !allowRoomDecision,
+        // How a paired phone may approve: 'open' (any room member), 'signed' (Face ID-signed by an enrolled phone), 'never'.
+        phoneApprove: allowRoomDecision ? 'open' : phoneMayApprove ? 'signed' : 'never',
       },
     });
     return new Promise((resolveGate) => {
@@ -43,7 +45,7 @@ export function createApprovalGate({ approvalStore, broadcast, getHostClient, ge
       }, APPROVAL_TIMEOUT_MS);
       timer.unref?.();
       const onAbort = () => cancel(id, 'Approval canceled');
-      waiters.set(id, { resolve: resolveGate, timer, signal, onAbort, allowRoomDecision });
+      waiters.set(id, { resolve: resolveGate, timer, signal, onAbort, allowRoomDecision, phoneMayApprove });
       signal?.addEventListener('abort', onAbort, { once: true });
       broadcast({ type: 'approval.created', item });
       sendToRoom({ kind: 'approval.request', item });
@@ -94,9 +96,10 @@ export function createApprovalGate({ approvalStore, broadcast, getHostClient, ge
     isPending(id) {
       return waiters.has(id);
     },
-    canDecideFromRoom(id, approved) {
+    /** A room message may always reject; it may approve when the item is open to the room, or signed by an enrolled phone. */
+    canDecideFromRoom(id, approved, signedByPhone = false) {
       const waiter = waiters.get(id);
-      return Boolean(waiter && (!approved || waiter.allowRoomDecision));
+      return Boolean(waiter && (!approved || waiter.allowRoomDecision || (signedByPhone && waiter.phoneMayApprove)));
     },
     cancelAll(note) {
       for (const id of [...waiters.keys()]) cancel(id, note);
